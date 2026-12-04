@@ -1,0 +1,974 @@
+import 'dotenv/config';
+import crypto from 'crypto';
+import fs from 'fs';
+import express, { type Request, type Response } from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { createServer as createViteServer } from 'vite';
+import type { AiDeepAnalysis, LiveFeedItem, MessageChannel } from './src/types/scam.ts';
+import { analyzeMessageDeterministic, inspectSingleUrl } from './src/utils/scamDetector.ts';
+import {
+  extractGmailBodyText,
+  normalizePhoneNumber,
+  parseSmsWebhookPayload,
+  parseWhatsAppWebhookPayload,
+} from './src/utils/webhookParsers.ts';
+import { WhatsAppSessionManager } from './src/lib/whatsappClient.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = 3000;
+
+interface RawBodyRequest extends Request {
+  rawBody?: Buffer;
+}
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+function verifyTwilioSignature(
+  fullUrl: string,
+  params: Record<string, unknown>,
+  signatureHeader: string | undefined,
+  authToken: string
+): boolean {
+  if (!signatureHeader) return false;
+  const sortedKeys = Object.keys(params).sort();
+  let data = fullUrl;
+  for (const key of sortedKeys) {
+    data += key + String(params[key] ?? '');
+  }
+  const expected = crypto.createHmac('sha1', authToken).update(data).digest('base64');
+  const a = Buffer.from(signatureHeader);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+async function startServer() {
+  const app = express();
+
+  // Capture raw body for webhook HMAC validation
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as RawBodyRequest).rawBody = buf;
+      },
+    })
+  );
+  app.use(
+    express.urlencoded({
+      extended: false,
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as RawBodyRequest).rawBody = buf;
+      },
+    })
+  );
+
+  const CHANNEL_STATE_FILE = path.resolve('/tmp', 'verifex-channel-state.json');
+
+  interface PersistedChannelState {
+    whatsappPhone: string | null;
+    smsPhone: string | null;
+    smsRelayKey: string | null;
+    smsVerified: boolean;
+  }
+
+  const loadPersistedChannelState = (): PersistedChannelState => {
+    try {
+      if (fs.existsSync(CHANNEL_STATE_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(CHANNEL_STATE_FILE, 'utf8')) as Partial<PersistedChannelState>;
+        return {
+          whatsappPhone: typeof parsed.whatsappPhone === 'string' ? parsed.whatsappPhone : null,
+          smsPhone: typeof parsed.smsPhone === 'string' ? parsed.smsPhone : null,
+          smsRelayKey: typeof parsed.smsRelayKey === 'string' ? parsed.smsRelayKey : null,
+          smsVerified: Boolean(parsed.smsVerified),
+        };
+      }
+    } catch {
+      // Ignore corrupt persisted state
+    }
+    return {
+      whatsappPhone: null,
+      smsPhone: null,
+      smsRelayKey: null,
+      smsVerified: false,
+    };
+  };
+
+  // Authoritative server-side real-time event feed, connected phone numbers & SSE subscribers
+  const liveFeed: LiveFeedItem[] = [];
+  const sseClients = new Set<Response>();
+  const channelState: PersistedChannelState = loadPersistedChannelState();
+
+  const savePersistedChannelState = () => {
+    try {
+      fs.writeFileSync(CHANNEL_STATE_FILE, JSON.stringify(channelState), { mode: 0o600 });
+    } catch {
+      // Ignore transient write errors
+    }
+  };
+
+  const broadcastLiveItem = (item: LiveFeedItem) => {
+    // Idempotency: skip if externalId already ingested
+    if (liveFeed.some((existing) => existing.externalId === item.externalId)) {
+      return false;
+    }
+    liveFeed.unshift(item);
+    if (liveFeed.length > 50) {
+      liveFeed.length = 50;
+    }
+
+    const payload = `event: message\ndata: ${JSON.stringify(item)}\n\n`;
+    for (const client of sseClients) {
+      client.write(payload);
+    }
+    return true;
+  };
+
+  let broadcastChannelStatus = () => {};
+
+  const waManager = new WhatsAppSessionManager({
+    onStatusChange: (snap) => {
+      if (snap.state === 'connected' && snap.phone) {
+        channelState.whatsappPhone = snap.phone;
+        savePersistedChannelState();
+      } else if (snap.state === 'disconnected') {
+        channelState.whatsappPhone = null;
+        savePersistedChannelState();
+      }
+      broadcastChannelStatus();
+    },
+    onIncomingMessage: (incoming) => {
+      const deterministic = analyzeMessageDeterministic({
+        channel: 'whatsapp',
+        sender: incoming.sender,
+        subject: 'WhatsApp Live Message',
+        content: incoming.content,
+      });
+
+      const item: LiveFeedItem = {
+        id: `wa-live-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        externalId: `wa:${incoming.externalId}`,
+        source: 'whatsapp_webhook',
+        channel: 'whatsapp',
+        sender: incoming.sender,
+        recipientPhone: waManager.getSnapshot().phone || channelState.whatsappPhone || undefined,
+        subject: 'WhatsApp Live Message',
+        content: incoming.content,
+        receivedAt: incoming.receivedAt,
+        deterministic,
+      };
+      broadcastLiveItem(item);
+    },
+  });
+
+  if (channelState.whatsappPhone) {
+    void waManager.restoreIfRegistered(channelState.whatsappPhone);
+  }
+
+  const getChannelStatusPayload = () => {
+    const rawAppUrl = process.env.APP_URL;
+    const appUrl =
+      rawAppUrl && rawAppUrl !== 'MY_APP_URL' ? rawAppUrl.replace(/\/$/, '') : '';
+    const waSnap = waManager.getSnapshot();
+
+    return {
+      appUrl,
+      whatsappWebhookPath: '/api/webhooks/whatsapp',
+      smsWebhookPath: '/api/webhooks/sms',
+      whatsappPhone: waSnap.phone || channelState.whatsappPhone,
+      whatsappState: waSnap.state,
+      whatsappPairingCode: waSnap.pairingCode,
+      whatsappQrDataUrl: waSnap.qrDataUrl,
+      whatsappError: waSnap.error,
+      smsPhone: channelState.smsPhone,
+      smsRelayKey: channelState.smsRelayKey,
+      smsVerified: channelState.smsVerified,
+      whatsappSignatureRequired: Boolean(
+        process.env.TWILIO_AUTH_TOKEN || process.env.WHATSAPP_WEBHOOK_TOKEN
+      ),
+      twilioSignatureRequired: Boolean(process.env.TWILIO_AUTH_TOKEN),
+      aiConfigured: Boolean(
+        process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+      ),
+    };
+  };
+
+  broadcastChannelStatus = () => {
+    const payload = `event: channels\ndata: ${JSON.stringify(getChannelStatusPayload())}\n\n`;
+    for (const client of sseClients) {
+      client.write(payload);
+    }
+  };
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      aiConfigured: Boolean(
+        process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+      ),
+    });
+  });
+
+  app.get('/api/channels/status', (_req, res) => {
+    res.json(getChannelStatusPayload());
+  });
+
+  app.post('/api/channels/connect-phone', async (req, res) => {
+    const target = req.body?.channel === 'sms' ? 'sms' : req.body?.channel === 'whatsapp' ? 'whatsapp' : null;
+    if (!target) {
+      res.status(400).json({ error: 'Channel must be "whatsapp" or "sms".' });
+      return;
+    }
+    const rawPhone = typeof req.body?.phoneNumber === 'string' ? req.body.phoneNumber : '';
+    const normalized = normalizePhoneNumber(rawPhone);
+    if (!normalized) {
+      res.status(400).json({
+        error: 'Enter a valid phone number with country code (7–15 digits, e.g. +91 96001 40465 or +1 555 234 5678).',
+      });
+      return;
+    }
+
+    if (target === 'whatsapp') {
+      channelState.whatsappPhone = normalized;
+      savePersistedChannelState();
+      const snap = await waManager.connectPhone(normalized);
+      const status = getChannelStatusPayload();
+      broadcastChannelStatus();
+      res.json({
+        ok: snap.state !== 'error',
+        channel: target,
+        phoneNumber: normalized,
+        status,
+        ...(snap.error ? { error: snap.error } : {}),
+      });
+      return;
+    }
+
+    const sameNumber = channelState.smsPhone === normalized && channelState.smsRelayKey;
+    channelState.smsPhone = normalized;
+    channelState.smsRelayKey = sameNumber
+      ? channelState.smsRelayKey
+      : crypto.randomBytes(12).toString('hex');
+    if (!sameNumber) {
+      channelState.smsVerified = false;
+    }
+    savePersistedChannelState();
+    broadcastChannelStatus();
+    res.json({
+      ok: true,
+      channel: target,
+      phoneNumber: normalized,
+      status: getChannelStatusPayload(),
+    });
+  });
+
+  app.post('/api/channels/disconnect-phone', async (req, res) => {
+    const target = req.body?.channel === 'sms' ? 'sms' : req.body?.channel === 'whatsapp' ? 'whatsapp' : null;
+    if (!target) {
+      res.status(400).json({ error: 'Channel must be "whatsapp" or "sms".' });
+      return;
+    }
+    if (target === 'whatsapp') {
+      channelState.whatsappPhone = null;
+      savePersistedChannelState();
+      await waManager.disconnect();
+    } else {
+      channelState.smsPhone = null;
+      channelState.smsRelayKey = null;
+      channelState.smsVerified = false;
+      savePersistedChannelState();
+    }
+    broadcastChannelStatus();
+    res.json({
+      ok: true,
+      channel: target,
+      status: getChannelStatusPayload(),
+    });
+  });
+
+  // Real-time Server-Sent Events stream for WhatsApp, SMS, and synced channel alerts
+  app.get('/api/events/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    res.write(`event: init\ndata: ${JSON.stringify({ items: liveFeed })}\n\n`);
+    res.write(`event: channels\ndata: ${JSON.stringify(getChannelStatusPayload())}\n\n`);
+    sseClients.add(res);
+
+    const heartbeat = setInterval(() => {
+      res.write(': heartbeat\n\n');
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      sseClients.delete(res);
+    });
+  });
+
+  app.get('/api/events/feed', (_req, res) => {
+    res.json({ items: liveFeed });
+  });
+
+  app.post('/api/events/ingest', (req, res) => {
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    let added = 0;
+    for (const raw of rawItems.slice(0, 20)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const r = raw as Record<string, unknown>;
+      const content = typeof r.content === 'string' ? r.content.slice(0, 8000) : '';
+      const sender = typeof r.sender === 'string' ? r.sender.slice(0, 240) : '';
+      const subject = typeof r.subject === 'string' ? r.subject.slice(0, 300) : '';
+      const externalId = typeof r.externalId === 'string' ? r.externalId.slice(0, 120) : '';
+      if (!externalId || !content) continue;
+
+      const channel: MessageChannel =
+        r.channel === 'whatsapp' || r.channel === 'sms' ? r.channel : 'email';
+      const source =
+        r.source === 'whatsapp_webhook' || r.source === 'sms_webhook' ? r.source : 'gmail';
+      const deterministic = analyzeMessageDeterministic({
+        channel,
+        sender,
+        subject,
+        content,
+      });
+
+      const item: LiveFeedItem = {
+        id: typeof r.id === 'string' ? r.id.slice(0, 80) : `ingest-${Date.now()}-${added}`,
+        externalId,
+        source,
+        channel,
+        sender: sender || 'Unknown Sender',
+        subject,
+        content,
+        receivedAt: typeof r.receivedAt === 'string' ? r.receivedAt : new Date().toISOString(),
+        deterministic,
+      };
+      if (broadcastLiveItem(item)) added += 1;
+    }
+    res.json({ ok: true, added });
+  });
+
+  // 1) Real Gmail API proxy (uses client Firebase Auth Bearer token)
+  app.get('/api/channels/gmail/messages', async (req, res) => {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ error: 'Sign in with Google to read incoming Gmail messages.' });
+      return;
+    }
+
+    try {
+      const listRes = await fetch(
+        'https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&q=in:inbox',
+        { headers: { Authorization: authHeader } }
+      );
+
+      if (!listRes.ok) {
+        const errBody = await listRes.text();
+        res.status(listRes.status).json({
+          error:
+            listRes.status === 401 || listRes.status === 403
+              ? 'Gmail session expired or missing permission. Please sign in with Google again.'
+              : `Gmail API returned ${listRes.status}: ${errBody.slice(0, 160)}`,
+        });
+        return;
+      }
+
+      const listData = (await listRes.json()) as {
+        messages?: Array<{ id: string; threadId: string }>;
+      };
+
+      const messageStubs = Array.isArray(listData.messages) ? listData.messages.slice(0, 10) : [];
+      const scannedItems: LiveFeedItem[] = [];
+
+      await Promise.all(
+        messageStubs.map(async (stub) => {
+          const msgRes = await fetch(
+            `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
+              stub.id
+            )}?format=full`,
+            { headers: { Authorization: authHeader } }
+          );
+          if (!msgRes.ok) return;
+
+          const msg = (await msgRes.json()) as {
+            id: string;
+            snippet?: string;
+            internalDate?: string;
+            payload?: {
+              headers?: Array<{ name?: string; value?: string }>;
+              mimeType?: string;
+              body?: { data?: string };
+              parts?: Array<{ mimeType?: string; body?: { data?: string } }>;
+            };
+          };
+
+          const headers = msg.payload?.headers ?? [];
+          const getHeader = (name: string) =>
+            headers.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value ?? '';
+
+          const sender = getHeader('From') || 'Unknown Sender';
+          const subject = getHeader('Subject') || '(No subject)';
+          const content = extractGmailBodyText(msg.payload, msg.snippet || '').slice(0, 8000);
+          const receivedAt = msg.internalDate
+            ? new Date(Number(msg.internalDate)).toISOString()
+            : new Date().toISOString();
+
+          const deterministic = analyzeMessageDeterministic({
+            channel: 'email',
+            sender,
+            subject,
+            content,
+          });
+
+          const item: LiveFeedItem = {
+            id: `gmail-${msg.id}`,
+            externalId: `gmail:${msg.id}`,
+            source: 'gmail',
+            channel: 'email',
+            sender,
+            subject,
+            content,
+            receivedAt,
+            deterministic,
+          };
+
+          scannedItems.push(item);
+          broadcastLiveItem(item);
+        })
+      );
+
+      scannedItems.sort(
+        (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
+      );
+      res.json({ items: scannedItems });
+    } catch (err: unknown) {
+      res.status(502).json({
+        error:
+          err instanceof Error
+            ? `Failed to sync Gmail inbox: ${err.message}`
+            : 'Failed to sync Gmail inbox.',
+      });
+    }
+  });
+
+  // 2) Real Twilio WhatsApp Sandbox & Automation Webhook Ingestion
+  app.get('/api/webhooks/whatsapp', (_req, res) => {
+    res.status(200).json({
+      ok: true,
+      provider: 'Twilio WhatsApp & Automation Webhook',
+      endpoint: 'WhatsApp webhook ready',
+    });
+  });
+
+  app.post('/api/webhooks/whatsapp', (req, res) => {
+    const webhookToken = process.env.WHATSAPP_WEBHOOK_TOKEN;
+    const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN;
+    const providedToken = req.header('x-webhook-token');
+
+    if (webhookToken && providedToken === webhookToken) {
+      // Authorized via shared automation webhook token
+    } else if (twilioAuthToken) {
+      const sig = req.header('x-twilio-signature');
+      const baseAppUrl =
+        process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
+          ? process.env.APP_URL.replace(/\/$/, '')
+          : `${req.protocol}://${req.get('host')}`;
+      const fullUrl = `${baseAppUrl}${req.originalUrl}`;
+      if (
+        !verifyTwilioSignature(
+          fullUrl,
+          (req.body ?? {}) as Record<string, unknown>,
+          sig,
+          twilioAuthToken
+        )
+      ) {
+        res.status(401).json({
+          error: 'Invalid X-Twilio-Signature or X-Webhook-Token for WhatsApp webhook.',
+        });
+        return;
+      }
+    } else if (webhookToken) {
+      res.status(401).json({ error: 'Invalid or missing X-Webhook-Token header.' });
+      return;
+    }
+
+    const parsedMessages = parseWhatsAppWebhookPayload(req.body);
+    if (parsedMessages.length === 0) {
+      res.status(400).json({
+        error:
+          'No WhatsApp message body found. Expected Twilio WhatsApp { From, Body, MessageSid } or JSON { from, body }.',
+      });
+      return;
+    }
+
+    const queryNumber =
+      typeof req.query.number === 'string'
+        ? normalizePhoneNumber(req.query.number) ?? undefined
+        : typeof req.query.phone === 'string'
+        ? normalizePhoneNumber(req.query.phone) ?? undefined
+        : undefined;
+
+    const ingested: LiveFeedItem[] = [];
+    for (const msg of parsedMessages) {
+      const targetPhone = msg.recipientPhone || queryNumber || channelState.whatsappPhone || undefined;
+      if (
+        channelState.whatsappPhone &&
+        targetPhone &&
+        targetPhone !== channelState.whatsappPhone
+      ) {
+        continue;
+      }
+
+      const deterministic = analyzeMessageDeterministic({
+        channel: 'whatsapp',
+        sender: msg.sender,
+        subject: msg.subject,
+        content: msg.content,
+      });
+
+      const item: LiveFeedItem = {
+        id: `wa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        externalId: `wa:${msg.externalId}`,
+        source: 'whatsapp_webhook',
+        channel: 'whatsapp',
+        sender: msg.sender,
+        recipientPhone: targetPhone,
+        subject: msg.subject,
+        content: msg.content,
+        receivedAt: msg.receivedAt,
+        deterministic,
+      };
+      broadcastLiveItem(item);
+      ingested.push(item);
+    }
+
+    // Return empty TwiML when Twilio WhatsApp form-encoded requests arrive, else JSON
+    if (req.is('application/x-www-form-urlencoded')) {
+      res.type('text/xml').status(200).send('<Response></Response>');
+      return;
+    }
+
+    res.status(200).json({ received: ingested.length, items: ingested });
+  });
+
+  // 3) Real SMS Phone Relay & Twilio SMS Webhook Ingestion
+  app.post('/api/webhooks/sms', (req, res) => {
+    const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN;
+    const providedKey =
+      (typeof req.query.key === 'string' && req.query.key) ||
+      req.header('x-relay-key') ||
+      (typeof req.body?.relayKey === 'string' ? req.body.relayKey : '');
+
+    let authorizedViaRelayKey = false;
+    if (channelState.smsRelayKey && providedKey) {
+      const a = Buffer.from(providedKey);
+      const b = Buffer.from(channelState.smsRelayKey);
+      authorizedViaRelayKey = a.length === b.length && crypto.timingSafeEqual(a, b);
+    }
+
+    if (!authorizedViaRelayKey && twilioAuthToken) {
+      const sig = req.header('x-twilio-signature');
+      const baseAppUrl =
+        process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
+          ? process.env.APP_URL.replace(/\/$/, '')
+          : `${req.protocol}://${req.get('host')}`;
+      const fullUrl = `${baseAppUrl}${req.originalUrl}`;
+      if (!verifyTwilioSignature(fullUrl, (req.body ?? {}) as Record<string, unknown>, sig, twilioAuthToken)) {
+        res.status(401).json({
+          error: 'Invalid phone relay key or X-Twilio-Signature for SMS webhook.',
+        });
+        return;
+      }
+    }
+
+    const parsed = parseSmsWebhookPayload(req.body);
+    if (!parsed) {
+      res.status(400).json({
+        error: 'No SMS message body found. Expected Twilio { From, Body, MessageSid } or { from, body }.',
+      });
+      return;
+    }
+
+    const queryNumber =
+      typeof req.query.number === 'string'
+        ? normalizePhoneNumber(req.query.number) ?? undefined
+        : typeof req.query.phone === 'string'
+        ? normalizePhoneNumber(req.query.phone) ?? undefined
+        : undefined;
+    const targetPhone = parsed.recipientPhone || queryNumber || channelState.smsPhone || undefined;
+
+    if (channelState.smsPhone && targetPhone && targetPhone !== channelState.smsPhone) {
+      if (req.is('application/x-www-form-urlencoded')) {
+        res.type('text/xml').status(200).send('<Response></Response>');
+        return;
+      }
+      res.status(200).json({ received: 0, ignored: true });
+      return;
+    }
+
+    if (channelState.smsPhone && !channelState.smsVerified) {
+      channelState.smsVerified = true;
+      savePersistedChannelState();
+      broadcastChannelStatus();
+    }
+
+    const deterministic = analyzeMessageDeterministic({
+      channel: 'sms',
+      sender: parsed.sender,
+      subject: parsed.subject,
+      content: parsed.content,
+    });
+
+    const item: LiveFeedItem = {
+      id: `sms-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      externalId: `sms:${parsed.externalId}`,
+      source: 'sms_webhook',
+      channel: 'sms',
+      sender: parsed.sender,
+      recipientPhone: targetPhone,
+      subject: parsed.subject,
+      content: parsed.content,
+      receivedAt: parsed.receivedAt,
+      deterministic,
+    };
+
+    broadcastLiveItem(item);
+
+    // Return empty TwiML when Twilio form-encoded requests arrive, else JSON
+    if (req.is('application/x-www-form-urlencoded')) {
+      res.type('text/xml').status(200).send('<Response></Response>');
+      return;
+    }
+
+    res.status(200).json({ received: 1, item });
+  });
+
+  app.post('/api/channels/test-webhook', (req, res) => {
+    const target = req.body?.channel === 'sms' ? 'sms' : 'whatsapp';
+    const requestedPhone =
+      typeof req.body?.phoneNumber === 'string'
+        ? normalizePhoneNumber(req.body.phoneNumber)
+        : null;
+    const targetPhone =
+      requestedPhone ||
+      (target === 'whatsapp' ? channelState.whatsappPhone : channelState.smsPhone);
+
+    if (!targetPhone) {
+      res.status(400).json({
+        error: `Connect a ${target === 'whatsapp' ? 'WhatsApp' : 'SMS'} phone number first before running a live test.`,
+      });
+      return;
+    }
+
+    if (target === 'whatsapp') {
+      const parsedMessages = parseWhatsAppWebhookPayload({
+        MessageSid: `SMwa${Date.now()}`,
+        From: 'whatsapp:+447700900412',
+        To: `whatsapp:${targetPhone}`,
+        ProfileName: 'Unverified Contact',
+        Body: 'Hi! I accidentally sent you a 6-digit code. Please share the verification code right away or verify at http://wa-security-check.top/otp',
+      });
+      const msg = parsedMessages[0];
+      const deterministic = analyzeMessageDeterministic({
+        channel: 'whatsapp',
+        sender: msg.sender,
+        subject: msg.subject,
+        content: msg.content,
+      });
+      const item: LiveFeedItem = {
+        id: `wa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        externalId: `wa:${msg.externalId}`,
+        source: 'whatsapp_webhook',
+        channel: 'whatsapp',
+        sender: msg.sender,
+        recipientPhone: targetPhone,
+        subject: msg.subject,
+        content: msg.content,
+        receivedAt: msg.receivedAt,
+        deterministic,
+      };
+      broadcastLiveItem(item);
+      res.status(200).json({ received: 1, item });
+      return;
+    }
+
+    const parsed = parseSmsWebhookPayload({
+      MessageSid: `SM${Date.now()}`,
+      From: '+1 (555) 842-0194',
+      To: targetPhone,
+      Body: 'USPS: Package on hold due to unpaid customs fee ($2.99). Pay within 12 hours at https://bit.ly/3usps-redelivery-fee',
+    });
+    if (!parsed) {
+      res.status(400).json({ error: 'Unable to construct sample SMS payload.' });
+      return;
+    }
+    const deterministic = analyzeMessageDeterministic({
+      channel: 'sms',
+      sender: parsed.sender,
+      subject: parsed.subject,
+      content: parsed.content,
+    });
+    const item: LiveFeedItem = {
+      id: `sms-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      externalId: `sms:${parsed.externalId}`,
+      source: 'sms_webhook',
+      channel: 'sms',
+      sender: parsed.sender,
+      recipientPhone: targetPhone,
+      subject: parsed.subject,
+      content: parsed.content,
+      receivedAt: parsed.receivedAt,
+      deterministic,
+    };
+    broadcastLiveItem(item);
+    res.status(200).json({ received: 1, item });
+  });
+
+  app.post('/api/inspect-url', (req, res) => {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    if (!rawUrl) {
+      res.status(400).json({ error: 'Please enter a URL or domain to inspect.' });
+      return;
+    }
+    const finding = inspectSingleUrl(rawUrl);
+    res.json({ finding });
+  });
+
+  app.post('/api/analyze', async (req, res) => {
+    const channelRaw = req.body?.channel;
+    const channel: MessageChannel =
+      channelRaw === 'whatsapp' || channelRaw === 'sms' ? channelRaw : 'email';
+    const sender = typeof req.body?.sender === 'string' ? req.body.sender.slice(0, 240) : '';
+    const subject = typeof req.body?.subject === 'string' ? req.body.subject.slice(0, 300) : '';
+    const content = typeof req.body?.content === 'string' ? req.body.content.slice(0, 12000) : '';
+
+    if (!content.trim()) {
+      res.status(400).json({ error: 'Message content is required before running an inspection.' });
+      return;
+    }
+
+    const deterministic = analyzeMessageDeterministic({
+      channel,
+      sender,
+      subject,
+      content,
+    });
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'Deep AI inspection is unavailable because GEMINI_API_KEY is not configured in Settings > Secrets. Real-time heuristic analysis remains active.',
+        deterministic,
+      });
+      return;
+    }
+
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    const formatGeminiError = (err: unknown): string => {
+      const raw = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+      try {
+        const parsed = JSON.parse(raw) as { error?: { message?: string; status?: string } };
+        if (parsed?.error?.message) {
+          return parsed.error.message;
+        }
+      } catch {
+        // Not raw JSON
+      }
+      if (raw.includes('high demand') || raw.includes('UNAVAILABLE') || raw.includes('503')) {
+        return 'The Gemini AI model is temporarily experiencing high demand. Your real-time local heuristic scan above is complete—please retry Deep AI Inspection in a moment.';
+      }
+      if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED')) {
+        return 'Gemini API key is invalid or unauthorized. Please verify GEMINI_API_KEY in Settings > Secrets.';
+      }
+      return raw.length > 220 ? `${raw.slice(0, 217)}...` : raw;
+    };
+
+    try {
+      const prompt = [
+        `Analyze this ${channel.toUpperCase()} message for phishing, social engineering, suspicious links, and fraud patterns.`,
+        sender ? `Sender: ${sender}` : 'Sender: (not provided)',
+        subject ? `Subject/Context: ${subject}` : '',
+        `Message Body:\n"""\n${content}\n"""`,
+        `Pre-extracted URLs: ${
+          deterministic.urls.length > 0
+            ? deterministic.urls
+                .map((u) => `${u.rawUrl} [host=${u.hostname}, heuristicScore=${u.riskScore}]`)
+                .join('; ')
+            : 'None'
+        }`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      let response: Awaited<ReturnType<typeof ai.models.generateContent>> | null = null;
+      let lastError: unknown = null;
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          response = await ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: prompt,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              systemInstruction:
+                'You are a senior cyber-fraud and phishing forensics analyst. Evaluate email, WhatsApp, and SMS messages with precision. Identify psychological manipulation tactics, brand impersonation, link spoofing, and give concrete, safe verification steps. Do not exaggerate safe transactional messages.',
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  verdict: {
+                    type: Type.STRING,
+                    enum: ['safe', 'suspicious', 'scam'],
+                    description: 'Overall fraud classification.',
+                  },
+                  confidence: {
+                    type: Type.INTEGER,
+                    description: 'Confidence percentage from 0 to 100.',
+                  },
+                  scamType: {
+                    type: Type.STRING,
+                    description:
+                      'Concise threat classification (e.g., Credential Phishing, Parcel Smishing, WhatsApp OTP Takeover, BEC Wire Fraud, Legitimate Notification).',
+                  },
+                  impersonatedEntity: {
+                    type: Type.STRING,
+                    nullable: true,
+                    description: 'Organization, brand, or relationship impersonated, or null if none.',
+                  },
+                  summary: {
+                    type: Type.STRING,
+                    description: 'Clear 2-sentence forensic summary explaining why the message is dangerous or safe.',
+                  },
+                  socialEngineeringTactics: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                    description: 'Up to 4 specific manipulation or fraud patterns observed.',
+                  },
+                  linkAssessment: {
+                    type: Type.STRING,
+                    description: 'Concise assessment of any URLs or call-to-action destinations in the message.',
+                  },
+                  recommendedActions: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                    description: '3 concrete next steps the recipient should take right now.',
+                  },
+                  safeVerificationTip: {
+                    type: Type.STRING,
+                    description: 'How to independently verify if the message were actually real.',
+                  },
+                },
+                required: [
+                  'verdict',
+                  'confidence',
+                  'scamType',
+                  'summary',
+                  'socialEngineeringTactics',
+                  'linkAssessment',
+                  'recommendedActions',
+                  'safeVerificationTip',
+                ],
+              },
+            },
+          });
+          break;
+        } catch (err: unknown) {
+          lastError = err;
+          const msg = err instanceof Error ? err.message : String(err ?? '');
+          const transient =
+            msg.includes('503') ||
+            msg.includes('429') ||
+            msg.includes('UNAVAILABLE') ||
+            msg.includes('high demand');
+          if (!transient || attempt === 2) {
+            throw err;
+          }
+          await sleep(600 * (attempt + 1));
+        }
+      }
+
+      if (!response) {
+        throw lastError ?? new Error('No response from Gemini.');
+      }
+
+      const rawText = (response.text ?? '{}').trim();
+      const parsed = JSON.parse(rawText) as Omit<AiDeepAnalysis, 'analyzedByModel'>;
+
+      const aiAnalysis: AiDeepAnalysis = {
+        verdict:
+          parsed.verdict === 'scam' || parsed.verdict === 'suspicious' || parsed.verdict === 'safe'
+            ? parsed.verdict
+            : deterministic.verdict,
+        confidence:
+          typeof parsed.confidence === 'number'
+            ? Math.max(0, Math.min(100, Math.round(parsed.confidence)))
+            : 85,
+        scamType: parsed.scamType || 'Pattern Assessment',
+        impersonatedEntity: parsed.impersonatedEntity ?? null,
+        summary: parsed.summary || 'Analysis completed.',
+        socialEngineeringTactics: Array.isArray(parsed.socialEngineeringTactics)
+          ? parsed.socialEngineeringTactics.slice(0, 5)
+          : [],
+        linkAssessment: parsed.linkAssessment || 'No suspicious links identified.',
+        recommendedActions: Array.isArray(parsed.recommendedActions)
+          ? parsed.recommendedActions.slice(0, 4)
+          : [],
+        safeVerificationTip:
+          parsed.safeVerificationTip ||
+          'Open the service directly via its official app or typed bookmark rather than clicking message links.',
+        analyzedByModel: 'Gemini 4 Hydrogen',
+      };
+
+      res.json({ deterministic, aiAnalysis });
+    } catch (err: unknown) {
+      res.status(502).json({
+        error: formatGeminiError(err),
+        deterministic,
+      });
+    }
+  });
+
+  if (process.env.NODE_ENV === 'production') {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Scam Sentry server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start Scam Sentry server:', err);
+  process.exit(1);
+});
