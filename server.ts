@@ -19,7 +19,7 @@ import { WhatsAppSessionManager } from './src/lib/whatsappClient.ts';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 interface RawBodyRequest extends Request {
   rawBody?: Buffer;
@@ -79,6 +79,38 @@ async function startServer() {
       },
     })
   );
+  app.use(
+    express.text({
+      type: 'text/*',
+      limit: '1mb',
+    })
+  );
+
+  const coerceWebhookBody = (req: Request): unknown => {
+    if (typeof req.body === 'string') {
+      const trimmed = req.body.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          return JSON.parse(trimmed);
+        } catch {
+          return { body: trimmed };
+        }
+      }
+      return trimmed ? { body: trimmed } : {};
+    }
+    if (req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0) {
+      return req.body;
+    }
+    const q = req.query;
+    if (q && (typeof q.body === 'string' || typeof q.text === 'string' || typeof q.message === 'string')) {
+      return {
+        from: typeof q.from === 'string' ? q.from : typeof q.sender === 'string' ? q.sender : undefined,
+        body: typeof q.body === 'string' ? q.body : typeof q.text === 'string' ? q.text : q.message,
+        to: typeof q.number === 'string' ? q.number : typeof q.phone === 'string' ? q.phone : undefined,
+      };
+    }
+    return req.body;
+  };
 
   const CHANNEL_STATE_FILE = path.resolve('/tmp', 'verifex-channel-state.json');
 
@@ -179,7 +211,13 @@ async function startServer() {
   });
 
   if (channelState.whatsappPhone) {
-    void waManager.restoreIfRegistered(channelState.whatsappPhone);
+    void waManager.restoreIfRegistered(channelState.whatsappPhone).then((restored) => {
+      if (!restored && waManager.getSnapshot().state === 'disconnected') {
+        channelState.whatsappPhone = null;
+        savePersistedChannelState();
+        broadcastChannelStatus();
+      }
+    });
   }
 
   const getChannelStatusPayload = () => {
@@ -306,8 +344,9 @@ async function startServer() {
   // Real-time Server-Sent Events stream for WhatsApp, SMS, and synced channel alerts
   app.get('/api/events/stream', (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
     res.write(`event: init\ndata: ${JSON.stringify({ items: liveFeed })}\n\n`);
@@ -571,18 +610,36 @@ async function startServer() {
   });
 
   // 3) Real SMS Phone Relay & Twilio SMS Webhook Ingestion
+  app.get('/api/webhooks/sms', (_req, res) => {
+    res.status(200).json({
+      ok: true,
+      provider: 'SMS Relay & Twilio Webhook',
+      endpoint: 'SMS webhook ready',
+      listeningPhone: channelState.smsPhone,
+    });
+  });
+
   app.post('/api/webhooks/sms', (req, res) => {
     const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN;
+    const rawBodyObj = coerceWebhookBody(req);
+    const bodyRecord =
+      rawBodyObj && typeof rawBodyObj === 'object' ? (rawBodyObj as Record<string, unknown>) : {};
     const providedKey =
       (typeof req.query.key === 'string' && req.query.key) ||
       req.header('x-relay-key') ||
-      (typeof req.body?.relayKey === 'string' ? req.body.relayKey : '');
+      (typeof bodyRecord.relayKey === 'string' ? bodyRecord.relayKey : '');
 
     let authorizedViaRelayKey = false;
     if (channelState.smsRelayKey && providedKey) {
       const a = Buffer.from(providedKey);
       const b = Buffer.from(channelState.smsRelayKey);
       authorizedViaRelayKey = a.length === b.length && crypto.timingSafeEqual(a, b);
+      if (!authorizedViaRelayKey && !twilioAuthToken) {
+        res.status(401).json({
+          error: 'Invalid phone relay key for SMS webhook.',
+        });
+        return;
+      }
     }
 
     if (!authorizedViaRelayKey && twilioAuthToken) {
@@ -592,7 +649,7 @@ async function startServer() {
           ? process.env.APP_URL.replace(/\/$/, '')
           : `${req.protocol}://${req.get('host')}`;
       const fullUrl = `${baseAppUrl}${req.originalUrl}`;
-      if (!verifyTwilioSignature(fullUrl, (req.body ?? {}) as Record<string, unknown>, sig, twilioAuthToken)) {
+      if (!verifyTwilioSignature(fullUrl, bodyRecord, sig, twilioAuthToken)) {
         res.status(401).json({
           error: 'Invalid phone relay key or X-Twilio-Signature for SMS webhook.',
         });
@@ -600,7 +657,7 @@ async function startServer() {
       }
     }
 
-    const parsed = parseSmsWebhookPayload(req.body);
+    const parsed = parseSmsWebhookPayload(rawBodyObj);
     if (!parsed) {
       res.status(400).json({
         error: 'No SMS message body found. Expected Twilio { From, Body, MessageSid } or { from, body }.',
@@ -614,9 +671,17 @@ async function startServer() {
         : typeof req.query.phone === 'string'
         ? normalizePhoneNumber(req.query.phone) ?? undefined
         : undefined;
-    const targetPhone = parsed.recipientPhone || queryNumber || channelState.smsPhone || undefined;
+    const targetPhone =
+      authorizedViaRelayKey || (channelState.smsPhone && queryNumber === channelState.smsPhone)
+        ? channelState.smsPhone ?? parsed.recipientPhone ?? queryNumber
+        : parsed.recipientPhone || queryNumber || channelState.smsPhone || undefined;
 
-    if (channelState.smsPhone && targetPhone && targetPhone !== channelState.smsPhone) {
+    if (
+      !authorizedViaRelayKey &&
+      channelState.smsPhone &&
+      targetPhone &&
+      targetPhone !== channelState.smsPhone
+    ) {
       if (req.is('application/x-www-form-urlencoded')) {
         res.type('text/xml').status(200).send('<Response></Response>');
         return;
@@ -957,7 +1022,7 @@ async function startServer() {
     });
   } else {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);

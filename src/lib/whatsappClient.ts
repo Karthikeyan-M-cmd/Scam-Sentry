@@ -41,6 +41,8 @@ export interface WhatsAppCallbacks {
 export class WhatsAppSessionManager {
   private sock: WASocket | null = null;
   private sessionGen = 0;
+  private reconnectAttempts = 0;
+  private credsSaveQueue: Promise<void> = Promise.resolve();
   private snapshot: WhatsAppSessionSnapshot = {
     phone: null,
     state: 'disconnected',
@@ -63,6 +65,12 @@ export class WhatsAppSessionManager {
     this.callbacks.onStatusChange(this.getSnapshot());
   }
 
+  private isSessionRegistered(creds: { registered?: boolean; account?: unknown; me?: { id?: string } } | undefined): boolean {
+    if (!creds?.registered) return false;
+    // Complete multi-device pairing always populates account and a device-qualified JID (user:device@s.whatsapp.net)
+    return Boolean(creds.account && creds.me?.id?.includes(':'));
+  }
+
   async connectPhone(phoneE164: string, reuseExistingAuth = false): Promise<WhatsAppSessionSnapshot> {
     const digits = phoneE164.replace(/\D/g, '');
     if (digits.length < 7 || digits.length > 15) {
@@ -77,6 +85,7 @@ export class WhatsAppSessionManager {
     }
 
     const gen = ++this.sessionGen;
+    this.reconnectAttempts = 0;
     this.closeCurrentSocket();
 
     if (!reuseExistingAuth) {
@@ -99,21 +108,30 @@ export class WhatsAppSessionManager {
     return await this.startSocket(gen, phoneE164, digits);
   }
 
-  async restoreIfRegistered(phoneE164: string): Promise<void> {
+  async restoreIfRegistered(phoneE164: string): Promise<boolean> {
     const credsFile = path.join(WA_AUTH_DIR, 'creds.json');
-    if (!fs.existsSync(credsFile)) return;
+    if (!fs.existsSync(credsFile)) return false;
     try {
-      const parsed = JSON.parse(fs.readFileSync(credsFile, 'utf8')) as { registered?: boolean };
-      if (parsed?.registered) {
+      const parsed = JSON.parse(fs.readFileSync(credsFile, 'utf8')) as {
+        registered?: boolean;
+        account?: unknown;
+        me?: { id?: string };
+      };
+      if (this.isSessionRegistered(parsed)) {
         await this.connectPhone(phoneE164, true);
+        return true;
       }
+      // Clean up incomplete pairing credentials left over from an interrupted pairing flow
+      fs.rmSync(WA_AUTH_DIR, { recursive: true, force: true });
     } catch {
       // Ignore corrupt auth cache
     }
+    return false;
   }
 
   async disconnect(): Promise<WhatsAppSessionSnapshot> {
     this.sessionGen++;
+    this.reconnectAttempts = 0;
     const current = this.sock;
     this.sock = null;
     if (current) {
@@ -162,6 +180,11 @@ export class WhatsAppSessionManager {
     phoneE164: string,
     digits: string
   ): Promise<WhatsAppSessionSnapshot> {
+    await this.credsSaveQueue.catch(() => {});
+    if (gen !== this.sessionGen) {
+      return this.getSnapshot();
+    }
+
     const { state, saveCreds } = await useMultiFileAuthState(WA_AUTH_DIR);
     let version: [number, number, number] | undefined;
     try {
@@ -175,6 +198,8 @@ export class WhatsAppSessionManager {
       return this.getSnapshot();
     }
 
+    this.closeCurrentSocket();
+
     const sock = makeWASocket({
       ...(version ? { version } : {}),
       auth: state,
@@ -186,7 +211,11 @@ export class WhatsAppSessionManager {
     });
     this.sock = sock;
 
-    sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', () => {
+      this.credsSaveQueue = this.credsSaveQueue
+        .catch(() => {})
+        .then(() => saveCreds());
+    });
 
     sock.ev.on('messages.upsert', (upsert) => {
       if (gen !== this.sessionGen) return;
@@ -246,6 +275,7 @@ export class WhatsAppSessionManager {
     return await new Promise<WhatsAppSessionSnapshot>((resolve) => {
       let settled = false;
       let pairingRequested = false;
+      let reconnecting = false;
 
       const settleOnce = () => {
         if (!settled) {
@@ -260,7 +290,7 @@ export class WhatsAppSessionManager {
       }, 9000);
 
       sock.ev.on('connection.update', async (update) => {
-        if (gen !== this.sessionGen) {
+        if (gen !== this.sessionGen || sock !== this.sock) {
           settleOnce();
           return;
         }
@@ -275,12 +305,12 @@ export class WhatsAppSessionManager {
             // Keep existing or null QR URL
           }
 
-          if (!pairingRequested && !state.creds.registered) {
+          if (!pairingRequested && !this.isSessionRegistered(state.creds)) {
             pairingRequested = true;
             try {
               const rawCode = await sock.requestPairingCode(digits);
               const pairingCode = formatPairingCode(rawCode);
-              if (gen === this.sessionGen) {
+              if (gen === this.sessionGen && sock === this.sock) {
                 this.setSnapshot({
                   state: 'pairing',
                   pairingCode,
@@ -290,7 +320,7 @@ export class WhatsAppSessionManager {
                 settleOnce();
               }
             } catch (err: unknown) {
-              if (gen === this.sessionGen) {
+              if (gen === this.sessionGen && sock === this.sock) {
                 this.setSnapshot({
                   state: 'pairing',
                   qrDataUrl,
@@ -311,6 +341,7 @@ export class WhatsAppSessionManager {
         }
 
         if (connection === 'open') {
+          this.reconnectAttempts = 0;
           const connectedPhone = formatPhoneFromJid(sock.user?.id) || phoneE164;
           this.setSnapshot({
             phone: connectedPhone,
@@ -323,6 +354,8 @@ export class WhatsAppSessionManager {
         }
 
         if (connection === 'close') {
+          if (reconnecting) return;
+
           const statusCode = (
             lastDisconnect?.error as { output?: { statusCode?: number } } | undefined
           )?.output?.statusCode;
@@ -348,22 +381,55 @@ export class WhatsAppSessionManager {
             return;
           }
 
-          if (statusCode === DisconnectReason.restartRequired || state.creds.registered) {
+          const fullyRegistered = this.isSessionRegistered(state.creds);
+          const shouldRestart =
+            statusCode === DisconnectReason.restartRequired ||
+            (fullyRegistered && this.reconnectAttempts < 5);
+
+          if (shouldRestart) {
+            reconnecting = true;
+            if (statusCode !== DisconnectReason.restartRequired) {
+              this.reconnectAttempts += 1;
+            }
+            // Wait briefly for in-flight creds.update writes (e.g. pair-success account keys) to flush
+            await this.credsSaveQueue.catch(() => {});
+
+            if (statusCode === DisconnectReason.restartRequired) {
+              this.setSnapshot({
+                state: 'connecting',
+                pairingCode: null,
+                qrDataUrl: null,
+                error: null,
+              });
+            }
+
             setTimeout(() => {
               if (gen === this.sessionGen) {
                 void this.startSocket(gen, phoneE164, digits);
               }
-            }, 1000);
+            }, 800);
+            settleOnce();
             return;
           }
 
-          if (this.snapshot.state !== 'connected') {
+          if (statusCode === DisconnectReason.timedOut && this.snapshot.state === 'pairing') {
             this.setSnapshot({
               state: 'error',
-              error: `WhatsApp connection interrupted (${errMsg}). Make sure the phone number includes its country code (e.g. +91 or +1) and try again.`,
+              pairingCode: null,
+              qrDataUrl: null,
+              error: 'WhatsApp pairing code expired before linking completed. Click Retry Link to generate a fresh code.',
             });
             settleOnce();
+            return;
           }
+
+          this.setSnapshot({
+            state: 'error',
+            pairingCode: null,
+            qrDataUrl: null,
+            error: `WhatsApp connection interrupted (${errMsg}). Make sure the phone number includes its country code (e.g. +91 or +1) and try again.`,
+          });
+          settleOnce();
         }
       });
     });

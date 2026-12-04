@@ -210,7 +210,7 @@ export function parseSmsWebhookPayload(body: unknown): ParsedInboundMessage | nu
   if (!body || typeof body !== 'object') return null;
   const payload = body as Record<string, unknown>;
 
-  // Twilio standard webhook fields: From, Body, MessageSid (or lowercase equivalents)
+  // Twilio standard webhook fields (Body, From, MessageSid) and common SMS forwarder apps (body, text, message, content, msg, sms)
   const rawBody =
     typeof payload.Body === 'string'
       ? payload.Body
@@ -218,6 +218,14 @@ export function parseSmsWebhookPayload(body: unknown): ParsedInboundMessage | nu
       ? payload.body
       : typeof payload.text === 'string'
       ? payload.text
+      : typeof payload.message === 'string'
+      ? payload.message
+      : typeof payload.content === 'string'
+      ? payload.content
+      : typeof payload.msg === 'string'
+      ? payload.msg
+      : typeof payload.sms === 'string'
+      ? payload.sms
       : '';
 
   if (!rawBody.trim()) return null;
@@ -229,6 +237,14 @@ export function parseSmsWebhookPayload(body: unknown): ParsedInboundMessage | nu
       ? payload.from
       : typeof payload.sender === 'string'
       ? payload.sender
+      : typeof payload.phone === 'string'
+      ? payload.phone
+      : typeof payload.phoneNumber === 'string'
+      ? payload.phoneNumber
+      : typeof payload.number === 'string'
+      ? payload.number
+      : typeof payload.contact === 'string'
+      ? payload.contact
       : 'Unknown SMS Number';
 
   const sid =
@@ -238,6 +254,8 @@ export function parseSmsWebhookPayload(body: unknown): ParsedInboundMessage | nu
       ? payload.SmsSid
       : typeof payload.messageId === 'string'
       ? payload.messageId
+      : typeof payload.id === 'string'
+      ? payload.id
       : `sms-${Date.now()}`;
 
   const rawTo =
@@ -247,6 +265,8 @@ export function parseSmsWebhookPayload(body: unknown): ParsedInboundMessage | nu
       ? normalizePhoneNumber(payload.to) ?? undefined
       : typeof payload.recipientPhone === 'string'
       ? normalizePhoneNumber(payload.recipientPhone) ?? undefined
+      : typeof payload.receiver === 'string'
+      ? normalizePhoneNumber(payload.receiver) ?? undefined
       : undefined;
 
   return {

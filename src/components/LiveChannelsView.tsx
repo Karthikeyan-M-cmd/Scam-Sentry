@@ -71,8 +71,9 @@ export function LiveChannelsView({
   const [smsInput, setSmsInput] = useState('');
 
   const baseUrl =
-    webhookStatus?.appUrl ||
-    (typeof window !== 'undefined' ? window.location.origin : '');
+    (typeof window !== 'undefined' && window.location.origin
+      ? window.location.origin
+      : webhookStatus?.appUrl) || '';
   const whatsappPhone = webhookStatus?.whatsappPhone ?? null;
   const whatsappState = webhookStatus?.whatsappState ?? 'disconnected';
   const whatsappPairingCode = webhookStatus?.whatsappPairingCode ?? null;

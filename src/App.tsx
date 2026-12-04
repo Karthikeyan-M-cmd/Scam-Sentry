@@ -345,6 +345,43 @@ export default function App() {
     };
   }, [mergeLiveItems]);
 
+  // Fallback status & feed sync while WhatsApp is pairing/connecting, SMS is listening, or SSE is disconnected
+  const waState = webhookStatus?.whatsappState;
+  const smsListening = Boolean(webhookStatus?.smsPhone && !webhookStatus?.smsVerified);
+  useEffect(() => {
+    const needsSync =
+      !sseConnected ||
+      waState === 'connecting' ||
+      waState === 'pairing' ||
+      (activeTab === 'channels' && smsListening);
+    if (!needsSync) return;
+
+    const syncNow = () => {
+      fetch('/api/channels/status')
+        .then((res) => (res.ok ? safeParseJson<ChannelWebhookStatus>(res) : null))
+        .then((data) => {
+          if (data) setWebhookStatus(data);
+        })
+        .catch(() => {
+          // Ignore transient polling error
+        });
+
+      fetch('/api/events/feed')
+        .then((res) => (res.ok ? safeParseJson<{ items?: LiveFeedItem[] }>(res) : null))
+        .then((data) => {
+          if (data && Array.isArray(data.items)) {
+            mergeLiveItems(data.items);
+          }
+        })
+        .catch(() => {
+          // Ignore transient polling error
+        });
+    };
+
+    const intervalId = window.setInterval(syncNow, 2500);
+    return () => window.clearInterval(intervalId);
+  }, [sseConnected, waState, smsListening, activeTab, mergeLiveItems]);
+
   // Zero-latency deterministic analysis on every keystroke
   const deterministic = useMemo(
     () =>
