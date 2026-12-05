@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import type { User } from 'firebase/auth';
 import {
   Mail,
   MessageCircle,
@@ -25,17 +24,10 @@ import type {
 } from './types/scam.ts';
 import { analyzeMessageDeterministic } from './utils/scamDetector.ts';
 import {
-  extractGmailBodyText,
   formatPhoneNumberDisplay,
   normalizePhoneNumber,
 } from './utils/webhookParsers.ts';
 import { INITIAL_SCAN_LEDGER, SAMPLE_PRESETS } from './data/presets.ts';
-import {
-  getGmailAccessToken,
-  initGmailAuth,
-  signInWithGmail,
-  signOutGmail,
-} from './lib/gmailAuth.ts';
 import { MessagePreview } from './components/MessagePreview.tsx';
 import { ForensicPanel } from './components/ForensicPanel.tsx';
 import { UrlForensicsView } from './components/UrlForensicsView.tsx';
@@ -92,14 +84,7 @@ export default function App() {
     }
   });
 
-  // Live Channels (Gmail OAuth + WhatsApp/SMS SSE Webhooks)
-  const [gmailUser, setGmailUser] = useState<User | null>(null);
-  const [gmailNeedsAuth, setGmailNeedsAuth] = useState(true);
-  const [gmailLoggingIn, setGmailLoggingIn] = useState(false);
-  const [gmailSyncing, setGmailSyncing] = useState(false);
-  const [gmailAutoSync, setGmailAutoSync] = useState(true);
-  const [gmailError, setGmailError] = useState<string | null>(null);
-
+  // Live Channels (WhatsApp/SMS SSE Webhooks)
   const [sseConnected, setSseConnected] = useState(false);
   const [webhookStatus, setWebhookStatus] = useState<ChannelWebhookStatus | null>(null);
   const [liveFeed, setLiveFeed] = useState<LiveFeedItem[]>([]);
@@ -139,152 +124,6 @@ export default function App() {
       return [...fresh, ...prev].slice(0, 60);
     });
   }, []);
-
-  const syncGmailInbox = useCallback(
-    async (explicitToken?: string) => {
-      const token = explicitToken ?? getGmailAccessToken();
-      if (!token) {
-        setGmailNeedsAuth(true);
-        return;
-      }
-
-      setGmailSyncing(true);
-      setGmailError(null);
-      try {
-        const listRes = await fetch(
-          'https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&q=in:inbox',
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
-        const listData = await safeParseJson<{
-          messages?: Array<{ id: string; threadId: string }>;
-          error?: { message?: string; status?: string };
-        }>(listRes);
-
-        if (!listRes.ok) {
-          const apiMsg = listData?.error?.message ?? '';
-          const isApiDisabled =
-            apiMsg.includes('has not been used in project') ||
-            apiMsg.includes('it is disabled');
-          if (listRes.status === 401 || (listRes.status === 403 && !isApiDisabled)) {
-            setGmailNeedsAuth(true);
-          }
-          setGmailError(
-            apiMsg
-              ? `Gmail API error (${listRes.status}): ${apiMsg}`
-              : listRes.status === 401 || listRes.status === 403
-                ? 'Gmail session expired or missing permission. Please sign in with Google again.'
-                : `Failed to sync Gmail inbox (HTTP ${listRes.status}).`
-          );
-          return;
-        }
-
-        const stubs = Array.isArray(listData?.messages) ? listData.messages.slice(0, 10) : [];
-        const fetched = await Promise.all(
-          stubs.map(async (stub): Promise<LiveFeedItem | null> => {
-            const msgRes = await fetch(
-              `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
-                stub.id
-              )}?format=full`,
-              { headers: { Authorization: `Bearer ${token}` } }
-            );
-            if (!msgRes.ok) return null;
-
-            const msg = await safeParseJson<{
-              id: string;
-              snippet?: string;
-              internalDate?: string;
-              payload?: {
-                headers?: Array<{ name?: string; value?: string }>;
-                mimeType?: string;
-                body?: { data?: string };
-                parts?: Array<{ mimeType?: string; body?: { data?: string } }>;
-              };
-            }>(msgRes);
-            if (!msg?.id) return null;
-
-            const headers = msg.payload?.headers ?? [];
-            const getHeader = (name: string) =>
-              headers.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value ?? '';
-
-            const sender = getHeader('From') || 'Unknown Sender';
-            const subject = getHeader('Subject') || '(No subject)';
-            const content = extractGmailBodyText(msg.payload, msg.snippet || '').slice(0, 8000);
-            const receivedAt = msg.internalDate
-              ? new Date(Number(msg.internalDate)).toISOString()
-              : new Date().toISOString();
-
-            const deterministic = analyzeMessageDeterministic({
-              channel: 'email',
-              sender,
-              subject,
-              content,
-            });
-
-            return {
-              id: `gmail-${msg.id}`,
-              externalId: `gmail:${msg.id}`,
-              source: 'gmail',
-              channel: 'email',
-              sender,
-              subject,
-              content,
-              receivedAt,
-              deterministic,
-            };
-          })
-        );
-
-        const scannedItems = fetched
-          .filter((item): item is LiveFeedItem => item !== null)
-          .sort(
-            (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
-          );
-
-        if (scannedItems.length > 0) {
-          mergeLiveItems(scannedItems);
-          // Mirror scanned metadata to server SSE feed without sending OAuth tokens
-          fetch('/api/events/ingest', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ items: scannedItems }),
-          }).catch(() => {
-            // Best-effort SSE broadcast sync
-          });
-        }
-      } catch (err: unknown) {
-        setGmailError(
-          err instanceof Error ? `Gmail sync error: ${err.message}` : 'Gmail sync error.'
-        );
-      } finally {
-        setGmailSyncing(false);
-      }
-    },
-    [mergeLiveItems]
-  );
-
-  // Initialize Firebase Gmail auth listener
-  useEffect(() => {
-    const unsubscribe = initGmailAuth(
-      (user, token) => {
-        setGmailUser(user);
-        setGmailNeedsAuth(false);
-        void syncGmailInbox(token);
-      },
-      () => {
-        setGmailNeedsAuth(true);
-      }
-    );
-    return () => unsubscribe();
-  }, [syncGmailInbox]);
-
-  // Real-time Gmail inbox polling when signed in and Auto-Sync is enabled
-  useEffect(() => {
-    if (!gmailUser || gmailNeedsAuth || !gmailAutoSync) return;
-    const intervalId = window.setInterval(() => {
-      void syncGmailInbox();
-    }, 15000);
-    return () => window.clearInterval(intervalId);
-  }, [gmailUser, gmailNeedsAuth, gmailAutoSync, syncGmailInbox]);
 
   // Fetch webhook configuration and subscribe to real-time SSE stream
   useEffect(() => {
@@ -526,30 +365,6 @@ export default function App() {
     setLedger((prev) => prev.filter((rec) => rec.id !== id));
   };
 
-  const handleGmailSignIn = async () => {
-    setGmailLoggingIn(true);
-    setGmailError(null);
-    try {
-      const { user, accessToken } = await signInWithGmail();
-      setGmailUser(user);
-      setGmailNeedsAuth(false);
-      await syncGmailInbox(accessToken);
-    } catch (err: unknown) {
-      setGmailError(
-        err instanceof Error ? err.message : 'Unable to sign in with Google.'
-      );
-    } finally {
-      setGmailLoggingIn(false);
-    }
-  };
-
-  const handleGmailSignOut = async () => {
-    await signOutGmail();
-    setGmailUser(null);
-    setGmailNeedsAuth(true);
-    setGmailError(null);
-  };
-
   const handleInspectLiveItem = (item: LiveFeedItem) => {
     setChannel(item.channel);
     setSender(item.sender);
@@ -609,6 +424,34 @@ export default function App() {
       return false;
     } finally {
       setPhoneActionBusy(null);
+    }
+  };
+
+  const handleForwardSms = async (from: string, body: string): Promise<boolean> => {
+    setPhoneErrors((prev) => ({ ...prev, sms: null }));
+    setWebhookTestNotice(null);
+    try {
+      const res = await fetch('/api/channels/sms/forward', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, body }),
+      });
+      const data = await safeParseJson<{ ok?: boolean; error?: string }>(res);
+      if (!res.ok || !data?.ok) {
+        setPhoneErrors((prev) => ({
+          ...prev,
+          sms: data?.error || `Could not scan forwarded SMS (HTTP ${res.status}).`,
+        }));
+        return false;
+      }
+      setWebhookTestNotice('Incoming SMS scanned and streamed live below.');
+      return true;
+    } catch (err: unknown) {
+      setPhoneErrors((prev) => ({
+        ...prev,
+        sms: err instanceof Error ? err.message : 'Network error scanning SMS.',
+      }));
+      return false;
     }
   };
 
@@ -827,15 +670,14 @@ export default function App() {
               <span>
                 {(() => {
                   const connectedCount = [
-                    Boolean(gmailUser && !gmailNeedsAuth),
                     Boolean(
                       webhookStatus?.whatsappPhone &&
                         webhookStatus?.whatsappState === 'connected'
                     ),
                     Boolean(webhookStatus?.smsPhone),
                   ].filter(Boolean).length;
-                  if (connectedCount === 3) return `3 Apps Live (${liveFeed.length})`;
-                  if (connectedCount > 0) return `${connectedCount}/3 Connected (${liveFeed.length})`;
+                  if (connectedCount === 2) return `2 Apps Live (${liveFeed.length})`;
+                  if (connectedCount > 0) return `${connectedCount}/2 Connected (${liveFeed.length})`;
                   return `Live Channels (${liveFeed.length})`;
                 })()}
               </span>
@@ -1049,20 +891,11 @@ export default function App() {
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             >
               <LiveChannelsView
-                gmailUser={gmailUser}
-                gmailNeedsAuth={gmailNeedsAuth}
-                gmailLoggingIn={gmailLoggingIn}
-                gmailSyncing={gmailSyncing}
-                gmailAutoSync={gmailAutoSync}
-                gmailError={gmailError}
-                onGmailSignIn={handleGmailSignIn}
-                onGmailSignOut={handleGmailSignOut}
-                onGmailSyncNow={() => void syncGmailInbox()}
-                onToggleGmailAutoSync={() => setGmailAutoSync((v) => !v)}
                 sseConnected={sseConnected}
                 webhookStatus={webhookStatus}
                 onConnectPhone={handleConnectPhone}
                 onDisconnectPhone={handleDisconnectPhone}
+                onForwardSms={handleForwardSms}
                 phoneActionBusy={phoneActionBusy}
                 phoneErrors={phoneErrors}
                 liveFeed={liveFeed}

@@ -8,6 +8,7 @@ import {
   formatPhoneFromJid,
   formatPhoneNumberDisplay,
   normalizePhoneNumber,
+  parseLiveSmsRelayEvent,
   parseSmsWebhookPayload,
   parseWhatsAppWebhookPayload,
 } from './webhookParsers.ts';
@@ -136,4 +137,36 @@ test('decodes base64url UTF-8 text in browser path without Buffer', () => {
   } finally {
     globalThis.Buffer = origBuffer;
   }
+});
+
+test('parses live SMS relay events from JSON and plain text with Title or From prefix', () => {
+  const fromJson = parseLiveSmsRelayEvent(
+    {
+      id: 'evt123',
+      time: 1733350000,
+      message: JSON.stringify({
+        from: '+15558420194',
+        body: 'Urgent parcel fee at https://bit.ly/parcel-fee',
+      }),
+    },
+    '+15552345678'
+  );
+  assert.ok(fromJson);
+  assert.equal(fromJson.externalId, 'ntfy-evt123');
+  assert.equal(fromJson.sender, '+15558420194');
+  assert.equal(fromJson.recipientPhone, '+15552345678');
+  assert.ok(fromJson.content.includes('bit.ly/parcel-fee'));
+
+  const fromText = parseLiveSmsRelayEvent(
+    {
+      id: 'evt456',
+      time: 1733350010,
+      title: 'BankAlert',
+      message: 'From: +447700900111\nYour card is locked. Verify at http://bank-fix.top',
+    },
+    '+15552345678'
+  );
+  assert.ok(fromText);
+  assert.equal(fromText.sender, '+447700900111');
+  assert.ok(fromText.content.includes('bank-fix.top'));
 });

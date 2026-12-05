@@ -167,3 +167,105 @@ test('detects HR payroll/W-2 phishing and advance-fee loan scam words', () => {
   assert.ok(hrResult.signals.some((s) => s.id.startsWith('email-bec-executive')));
   assert.ok(hrResult.signals.some((s) => s.id === 'subject-urgency'));
 });
+
+test('detects pig-butchering wrong-number lure and crypto withdrawal fee scam', () => {
+  const result = analyzeMessageDeterministic({
+    channel: 'whatsapp',
+    sender: '+1 646 555 0182',
+    content:
+      'Sorry wrong person, my assistant saved your number. Join our USDT mining liquidity pool with zero risk arbitrage, just pay the AML verification fee to unlock your withdrawal at short.link/pool-vip.',
+  });
+
+  assert.equal(result.verdict, 'scam');
+  assert.ok(result.urls.some((u) => u.flags.some((f) => f.code === 'URL_SHORTENER')));
+  assert.ok(result.signals.some((s) => s.id.startsWith('whatsapp-family-pretext')));
+  assert.ok(result.signals.some((s) => s.id.startsWith('financial-wire-giftcard')));
+  assert.ok(result.signals.some((s) => s.id.startsWith('financial-prize-job')));
+});
+
+test('detects Zelle business-account upgrade, MFA fatigue, and equipment check job scams', () => {
+  const zelleResult = analyzeMessageDeterministic({
+    channel: 'sms',
+    sender: '+1 312 555 0177',
+    content:
+      'Buyer paid extra! Upgrade your Zelle to a business account and send back the difference immediately or approve the sign-in push prompt at zelle-verify.shop/docusign.',
+  });
+
+  assert.equal(zelleResult.verdict, 'scam');
+  assert.ok(zelleResult.urls.some((u) => u.tld === 'shop'));
+  assert.ok(zelleResult.signals.some((s) => s.category === 'financial_lure'));
+  assert.ok(zelleResult.signals.some((s) => s.category === 'credential_harvest'));
+
+  const jobResult = analyzeMessageDeterministic({
+    channel: 'email',
+    sender: 'HR Onboarding <jobs@careers-portal.online>',
+    subject: 'Payroll Update & Equipment Check',
+    content:
+      'Congratulations! As a remote payroll clerk you will receive a mobile check deposit for home office equipment. Deposit this check and wire the shipping agent fee today.',
+  });
+
+  assert.equal(jobResult.verdict, 'scam');
+  assert.ok(jobResult.signals.some((s) => s.id === 'subject-urgency'));
+  assert.ok(jobResult.signals.some((s) => s.category === 'financial_lure'));
+});
+
+test('detects e-challan, FASTag blacklist, eSIM activation, and QR receive-money scams', () => {
+  const result = analyzeMessageDeterministic({
+    channel: 'sms',
+    sender: '+91 98111 22334',
+    content:
+      'Pending e-challan notice and FASTag blacklisted alert: scan this QR code to receive your refund or enter your UPI PIN to receive cashback. Also complete eSIM activation required at pay-challan.live/fastag.',
+  });
+
+  assert.equal(result.verdict, 'scam');
+  assert.ok(result.urls.some((u) => u.tld === 'live'));
+  assert.ok(result.signals.some((s) => s.id.startsWith('govt-legal-extortion')));
+  assert.ok(result.signals.some((s) => s.id.startsWith('sms-delivery-toll')));
+  assert.ok(result.signals.some((s) => s.id.startsWith('credential-otp')));
+});
+
+test('keeps legitimate Stripe payout transactional email safe', () => {
+  const result = analyzeMessageDeterministic({
+    channel: 'email',
+    sender: 'Stripe Payouts <notifications@stripe.com>',
+    subject: 'Payout of $1,240.00 is on the way',
+    content:
+      'Your automatic payout of $1,240.00 has been initiated and should arrive within 2 business days. View details in your dashboard at https://stripe.com/docs/payouts.',
+  });
+
+  assert.equal(result.verdict, 'safe');
+  assert.ok(result.score < 25, `expected safe score < 25, got ${result.score}`);
+});
+
+test('detects APP safe-account fraud, inheritance advance-fee, and UK/AU smishing keywords', () => {
+  const safeAccountEmail = analyzeMessageDeterministic({
+    channel: 'email',
+    sender: 'Fraud Department <alerts@bank-security-desk.site>',
+    subject: 'Fraud Alert: Move Funds to Safe Account',
+    content:
+      'Data breach alert: your account is flagged. Move your money to a safe account or open the attached invoice and enable macros at secure-portal.site/safe-account.',
+  });
+  assert.equal(safeAccountEmail.verdict, 'scam');
+  assert.ok(safeAccountEmail.signals.some((s) => s.id === 'subject-urgency'));
+  assert.ok(safeAccountEmail.signals.some((s) => s.category === 'credential_harvest'));
+
+  const inheritanceMsg = analyzeMessageDeterministic({
+    channel: 'email',
+    sender: 'Barrister <claims@estate-trust.online>',
+    subject: 'Inheritance & Unclaimed Estate Notice',
+    content:
+      'You are the next of kin for a deceased client with million dollars in trapped funds. Pay a small fee to release the diplomatic box via Western Union.',
+  });
+  assert.equal(inheritanceMsg.verdict, 'scam');
+  assert.ok(inheritanceMsg.signals.some((s) => s.category === 'financial_lure'));
+
+  const govSms = analyzeMessageDeterministic({
+    channel: 'sms',
+    sender: '+61 400 123 456',
+    content:
+      'MyGov: Your cost of living payment and Centrelink update is pending. Claim now or reply YES to confirm at mygov-rebate.online/mygov.',
+  });
+  assert.equal(govSms.verdict, 'scam');
+  assert.ok(govSms.signals.some((s) => s.category === 'brand_impersonation'));
+  assert.ok(govSms.signals.some((s) => s.category === 'financial_lure'));
+});

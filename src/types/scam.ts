@@ -113,7 +113,7 @@ export type WhatsAppConnectionState =
 export interface LiveFeedItem {
   id: string;
   externalId: string;
-  source: 'gmail' | 'whatsapp_webhook' | 'sms_webhook';
+  source: 'whatsapp_webhook' | 'sms_webhook';
   channel: MessageChannel;
   sender: string;
   recipientPhone?: string;
@@ -122,6 +122,8 @@ export interface LiveFeedItem {
   receivedAt: string;
   deterministic: DeterministicAnalysis;
 }
+
+export type SmsStreamState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 export interface ChannelWebhookStatus {
   appUrl: string;
@@ -133,6 +135,10 @@ export interface ChannelWebhookStatus {
   whatsappQrDataUrl: string | null;
   whatsappError: string | null;
   smsPhone: string | null;
+  smsStreamState: SmsStreamState;
+  smsRelayUrl: string | null;
+  smsQrDataUrl: string | null;
+  smsError: string | null;
   smsRelayKey: string | null;
   smsVerified: boolean;
   whatsappSignatureRequired: boolean;

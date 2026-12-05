@@ -281,6 +281,75 @@ export function parseSmsWebhookPayload(body: unknown): ParsedInboundMessage | nu
   };
 }
 
+export function parseLiveSmsRelayEvent(
+  event: {
+    id?: unknown;
+    time?: unknown;
+    title?: unknown;
+    message?: unknown;
+  },
+  recipientPhone?: string
+): ParsedInboundMessage | null {
+  const rawMessage = typeof event.message === 'string' ? event.message.trim() : '';
+  if (!rawMessage) return null;
+
+  const eventId =
+    typeof event.id === 'string' && event.id.trim()
+      ? event.id.trim()
+      : `relay-${Date.now()}`;
+  const receivedAt =
+    typeof event.time === 'number' && Number.isFinite(event.time) && event.time > 1e9
+      ? new Date(event.time * 1000).toISOString()
+      : new Date().toISOString();
+  const titleSender = typeof event.title === 'string' ? event.title.trim() : '';
+
+  if (rawMessage.startsWith('{')) {
+    try {
+      const parsedJson = JSON.parse(rawMessage) as unknown;
+      const fromPayload = parseSmsWebhookPayload(parsedJson);
+      if (fromPayload) {
+        return {
+          ...fromPayload,
+          externalId:
+            fromPayload.externalId.startsWith('sms-') && eventId
+              ? `ntfy-${eventId}`
+              : fromPayload.externalId,
+          sender:
+            fromPayload.sender === 'Unknown SMS Number' && titleSender
+              ? titleSender
+              : fromPayload.sender,
+          recipientPhone: fromPayload.recipientPhone || recipientPhone,
+          receivedAt,
+        };
+      }
+    } catch {
+      // Fall back to plain-text parsing
+    }
+  }
+
+  let sender = titleSender || 'SMS Contact';
+  let content = rawMessage;
+
+  const fromLineMatch = rawMessage.match(/^from\s*:\s*([^\n\r]+)\r?\n([\s\S]+)$/i);
+  if (fromLineMatch) {
+    sender = fromLineMatch[1].trim() || sender;
+    content = fromLineMatch[2].trim();
+  }
+
+  if (!content) return null;
+
+  return {
+    externalId: `ntfy-${eventId}`,
+    channel: 'sms',
+    source: 'sms_webhook',
+    sender,
+    recipientPhone,
+    subject: 'SMS Live Message',
+    content,
+    receivedAt,
+  };
+}
+
 export function decodeBase64Url(input: string): string {
   const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
   const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);

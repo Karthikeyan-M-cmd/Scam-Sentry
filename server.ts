@@ -6,11 +6,17 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
-import type { AiDeepAnalysis, LiveFeedItem, MessageChannel } from './src/types/scam.ts';
+import QRCode from 'qrcode';
+import type {
+  AiDeepAnalysis,
+  LiveFeedItem,
+  MessageChannel,
+  SmsStreamState,
+} from './src/types/scam.ts';
 import { analyzeMessageDeterministic, inspectSingleUrl } from './src/utils/scamDetector.ts';
 import {
-  extractGmailBodyText,
   normalizePhoneNumber,
+  parseLiveSmsRelayEvent,
   parseSmsWebhookPayload,
   parseWhatsAppWebhookPayload,
 } from './src/utils/webhookParsers.ts';
@@ -117,6 +123,7 @@ async function startServer() {
   interface PersistedChannelState {
     whatsappPhone: string | null;
     smsPhone: string | null;
+    smsRelayTopic: string | null;
     smsRelayKey: string | null;
     smsVerified: boolean;
   }
@@ -128,6 +135,7 @@ async function startServer() {
         return {
           whatsappPhone: typeof parsed.whatsappPhone === 'string' ? parsed.whatsappPhone : null,
           smsPhone: typeof parsed.smsPhone === 'string' ? parsed.smsPhone : null,
+          smsRelayTopic: typeof parsed.smsRelayTopic === 'string' ? parsed.smsRelayTopic : null,
           smsRelayKey: typeof parsed.smsRelayKey === 'string' ? parsed.smsRelayKey : null,
           smsVerified: Boolean(parsed.smsVerified),
         };
@@ -138,6 +146,7 @@ async function startServer() {
     return {
       whatsappPhone: null,
       smsPhone: null,
+      smsRelayTopic: null,
       smsRelayKey: null,
       smsVerified: false,
     };
@@ -220,6 +229,178 @@ async function startServer() {
     });
   }
 
+  let smsStreamState: SmsStreamState = 'disconnected';
+  let smsQrDataUrl: string | null = null;
+  let smsError: string | null = null;
+  let smsStreamAbort: AbortController | null = null;
+  let smsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let smsStreamGen = 0;
+
+  const stopSmsLiveStream = () => {
+    smsStreamGen += 1;
+    if (smsReconnectTimer) {
+      clearTimeout(smsReconnectTimer);
+      smsReconnectTimer = null;
+    }
+    if (smsStreamAbort) {
+      smsStreamAbort.abort();
+      smsStreamAbort = null;
+    }
+    smsStreamState = 'disconnected';
+    smsQrDataUrl = null;
+    smsError = null;
+  };
+
+  const startSmsLiveStream = async (topic: string, phone: string): Promise<void> => {
+    const gen = ++smsStreamGen;
+    if (smsReconnectTimer) {
+      clearTimeout(smsReconnectTimer);
+      smsReconnectTimer = null;
+    }
+    if (smsStreamAbort) {
+      smsStreamAbort.abort();
+      smsStreamAbort = null;
+    }
+
+    const relayUrl = `https://ntfy.sh/${encodeURIComponent(topic)}`;
+    try {
+      smsQrDataUrl = await QRCode.toDataURL(relayUrl, { margin: 1, width: 160 });
+    } catch {
+      smsQrDataUrl = null;
+    }
+
+    if (gen !== smsStreamGen) return;
+
+    smsStreamState = 'connecting';
+    smsError = null;
+    broadcastChannelStatus();
+
+    let lastSeenUnix = 0;
+
+    const runStreamLoop = async (onOpen?: () => void) => {
+      while (gen === smsStreamGen) {
+        const controller = new AbortController();
+        smsStreamAbort = controller;
+        try {
+          const streamUrl = lastSeenUnix > 0
+            ? `${relayUrl}/json?since=${lastSeenUnix}`
+            : `${relayUrl}/json`;
+          const resp = await fetch(streamUrl, {
+            signal: controller.signal,
+            headers: { Accept: 'application/x-ndjson' },
+          });
+
+          if (!resp.ok || !resp.body) {
+            throw new Error(`Live SMS relay returned HTTP ${resp.status}`);
+          }
+
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          while (gen === smsStreamGen) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
+
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (!line) continue;
+              let evt: {
+                id?: unknown;
+                time?: unknown;
+                event?: unknown;
+                title?: unknown;
+                message?: unknown;
+              };
+              try {
+                evt = JSON.parse(line) as typeof evt;
+              } catch {
+                continue;
+              }
+
+              if (typeof evt.time === 'number' && Number.isFinite(evt.time)) {
+                lastSeenUnix = Math.max(lastSeenUnix, evt.time);
+              }
+
+              if (evt.event === 'open') {
+                if (gen === smsStreamGen) {
+                  smsStreamState = 'connected';
+                  smsError = null;
+                  broadcastChannelStatus();
+                  onOpen?.();
+                  onOpen = undefined;
+                }
+                continue;
+              }
+
+              if (evt.event === 'message') {
+                const parsed = parseLiveSmsRelayEvent(evt, phone);
+                if (!parsed) continue;
+
+                if (channelState.smsPhone && !channelState.smsVerified) {
+                  channelState.smsVerified = true;
+                  savePersistedChannelState();
+                  broadcastChannelStatus();
+                }
+
+                const deterministic = analyzeMessageDeterministic({
+                  channel: 'sms',
+                  sender: parsed.sender,
+                  subject: parsed.subject,
+                  content: parsed.content,
+                });
+
+                const item: LiveFeedItem = {
+                  id: `sms-live-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  externalId: `sms:${parsed.externalId}`,
+                  source: 'sms_webhook',
+                  channel: 'sms',
+                  sender: parsed.sender,
+                  recipientPhone: parsed.recipientPhone || phone,
+                  subject: parsed.subject,
+                  content: parsed.content,
+                  receivedAt: parsed.receivedAt,
+                  deterministic,
+                };
+                broadcastLiveItem(item);
+              }
+            }
+          }
+        } catch (err: unknown) {
+          if (gen !== smsStreamGen || controller.signal.aborted) {
+            return;
+          }
+          smsStreamState = 'error';
+          smsError =
+            err instanceof Error
+              ? `Reconnecting live SMS stream (${err.message})...`
+              : 'Reconnecting live SMS stream...';
+          broadcastChannelStatus();
+        }
+
+        if (gen !== smsStreamGen) return;
+        await new Promise((resolve) => {
+          smsReconnectTimer = setTimeout(resolve, 2500);
+        });
+      }
+    };
+
+    await new Promise<void>((resolve) => {
+      const timeout = setTimeout(() => resolve(), 2500);
+      void runStreamLoop(() => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
+  };
+
+  if (channelState.smsPhone && channelState.smsRelayTopic) {
+    void startSmsLiveStream(channelState.smsRelayTopic, channelState.smsPhone);
+  }
+
   const getChannelStatusPayload = () => {
     const rawAppUrl = process.env.APP_URL;
     const appUrl =
@@ -236,6 +417,13 @@ async function startServer() {
       whatsappQrDataUrl: waSnap.qrDataUrl,
       whatsappError: waSnap.error,
       smsPhone: channelState.smsPhone,
+      smsStreamState: channelState.smsPhone ? smsStreamState : 'disconnected',
+      smsRelayUrl:
+        channelState.smsPhone && channelState.smsRelayTopic
+          ? `https://ntfy.sh/${encodeURIComponent(channelState.smsRelayTopic)}`
+          : null,
+      smsQrDataUrl,
+      smsError,
       smsRelayKey: channelState.smsRelayKey,
       smsVerified: channelState.smsVerified,
       whatsappSignatureRequired: Boolean(
@@ -299,15 +487,20 @@ async function startServer() {
       return;
     }
 
-    const sameNumber = channelState.smsPhone === normalized && channelState.smsRelayKey;
+    const sameNumber = channelState.smsPhone === normalized && channelState.smsRelayTopic;
     channelState.smsPhone = normalized;
-    channelState.smsRelayKey = sameNumber
-      ? channelState.smsRelayKey
-      : crypto.randomBytes(12).toString('hex');
-    if (!sameNumber) {
-      channelState.smsVerified = false;
-    }
+    channelState.smsRelayTopic = sameNumber
+      ? channelState.smsRelayTopic
+      : `scamsentry-sms-${crypto.randomBytes(16).toString('hex')}`;
+    channelState.smsRelayKey =
+      sameNumber && channelState.smsRelayKey
+        ? channelState.smsRelayKey
+        : crypto.randomBytes(12).toString('hex');
+    channelState.smsVerified = true;
     savePersistedChannelState();
+
+    await startSmsLiveStream(channelState.smsRelayTopic!, normalized);
+
     broadcastChannelStatus();
     res.json({
       ok: true,
@@ -328,7 +521,9 @@ async function startServer() {
       savePersistedChannelState();
       await waManager.disconnect();
     } else {
+      stopSmsLiveStream();
       channelState.smsPhone = null;
+      channelState.smsRelayTopic = null;
       channelState.smsRelayKey = null;
       channelState.smsVerified = false;
       savePersistedChannelState();
@@ -339,6 +534,49 @@ async function startServer() {
       channel: target,
       status: getChannelStatusPayload(),
     });
+  });
+
+  app.post('/api/channels/sms/forward', (req, res) => {
+    if (!channelState.smsPhone) {
+      res.status(400).json({ error: 'Connect an SMS phone number first.' });
+      return;
+    }
+    const rawSender = typeof req.body?.from === 'string' ? req.body.from.trim().slice(0, 120) : '';
+    const rawBody = typeof req.body?.body === 'string' ? req.body.body.trim().slice(0, 8000) : '';
+    if (!rawBody) {
+      res.status(400).json({ error: 'Enter or paste the SMS message text to scan.' });
+      return;
+    }
+
+    const sender = rawSender || 'Forwarded SMS';
+    const deterministic = analyzeMessageDeterministic({
+      channel: 'sms',
+      sender,
+      subject: 'SMS Live Message',
+      content: rawBody,
+    });
+
+    const item: LiveFeedItem = {
+      id: `sms-fwd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      externalId: `sms:fwd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      source: 'sms_webhook',
+      channel: 'sms',
+      sender,
+      recipientPhone: channelState.smsPhone,
+      subject: 'SMS Live Message',
+      content: rawBody,
+      receivedAt: new Date().toISOString(),
+      deterministic,
+    };
+
+    if (!channelState.smsVerified) {
+      channelState.smsVerified = true;
+      savePersistedChannelState();
+      broadcastChannelStatus();
+    }
+
+    broadcastLiveItem(item);
+    res.status(200).json({ ok: true, item });
   });
 
   // Real-time Server-Sent Events stream for WhatsApp, SMS, and synced channel alerts
@@ -367,149 +605,7 @@ async function startServer() {
     res.json({ items: liveFeed });
   });
 
-  app.post('/api/events/ingest', (req, res) => {
-    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
-    let added = 0;
-    for (const raw of rawItems.slice(0, 20)) {
-      if (!raw || typeof raw !== 'object') continue;
-      const r = raw as Record<string, unknown>;
-      const content = typeof r.content === 'string' ? r.content.slice(0, 8000) : '';
-      const sender = typeof r.sender === 'string' ? r.sender.slice(0, 240) : '';
-      const subject = typeof r.subject === 'string' ? r.subject.slice(0, 300) : '';
-      const externalId = typeof r.externalId === 'string' ? r.externalId.slice(0, 120) : '';
-      if (!externalId || !content) continue;
-
-      const channel: MessageChannel =
-        r.channel === 'whatsapp' || r.channel === 'sms' ? r.channel : 'email';
-      const source =
-        r.source === 'whatsapp_webhook' || r.source === 'sms_webhook' ? r.source : 'gmail';
-      const deterministic = analyzeMessageDeterministic({
-        channel,
-        sender,
-        subject,
-        content,
-      });
-
-      const item: LiveFeedItem = {
-        id: typeof r.id === 'string' ? r.id.slice(0, 80) : `ingest-${Date.now()}-${added}`,
-        externalId,
-        source,
-        channel,
-        sender: sender || 'Unknown Sender',
-        subject,
-        content,
-        receivedAt: typeof r.receivedAt === 'string' ? r.receivedAt : new Date().toISOString(),
-        deterministic,
-      };
-      if (broadcastLiveItem(item)) added += 1;
-    }
-    res.json({ ok: true, added });
-  });
-
-  // 1) Real Gmail API proxy (uses client Firebase Auth Bearer token)
-  app.get('/api/channels/gmail/messages', async (req, res) => {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      res.status(401).json({ error: 'Sign in with Google to read incoming Gmail messages.' });
-      return;
-    }
-
-    try {
-      const listRes = await fetch(
-        'https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&q=in:inbox',
-        { headers: { Authorization: authHeader } }
-      );
-
-      if (!listRes.ok) {
-        const errBody = await listRes.text();
-        res.status(listRes.status).json({
-          error:
-            listRes.status === 401 || listRes.status === 403
-              ? 'Gmail session expired or missing permission. Please sign in with Google again.'
-              : `Gmail API returned ${listRes.status}: ${errBody.slice(0, 160)}`,
-        });
-        return;
-      }
-
-      const listData = (await listRes.json()) as {
-        messages?: Array<{ id: string; threadId: string }>;
-      };
-
-      const messageStubs = Array.isArray(listData.messages) ? listData.messages.slice(0, 10) : [];
-      const scannedItems: LiveFeedItem[] = [];
-
-      await Promise.all(
-        messageStubs.map(async (stub) => {
-          const msgRes = await fetch(
-            `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
-              stub.id
-            )}?format=full`,
-            { headers: { Authorization: authHeader } }
-          );
-          if (!msgRes.ok) return;
-
-          const msg = (await msgRes.json()) as {
-            id: string;
-            snippet?: string;
-            internalDate?: string;
-            payload?: {
-              headers?: Array<{ name?: string; value?: string }>;
-              mimeType?: string;
-              body?: { data?: string };
-              parts?: Array<{ mimeType?: string; body?: { data?: string } }>;
-            };
-          };
-
-          const headers = msg.payload?.headers ?? [];
-          const getHeader = (name: string) =>
-            headers.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value ?? '';
-
-          const sender = getHeader('From') || 'Unknown Sender';
-          const subject = getHeader('Subject') || '(No subject)';
-          const content = extractGmailBodyText(msg.payload, msg.snippet || '').slice(0, 8000);
-          const receivedAt = msg.internalDate
-            ? new Date(Number(msg.internalDate)).toISOString()
-            : new Date().toISOString();
-
-          const deterministic = analyzeMessageDeterministic({
-            channel: 'email',
-            sender,
-            subject,
-            content,
-          });
-
-          const item: LiveFeedItem = {
-            id: `gmail-${msg.id}`,
-            externalId: `gmail:${msg.id}`,
-            source: 'gmail',
-            channel: 'email',
-            sender,
-            subject,
-            content,
-            receivedAt,
-            deterministic,
-          };
-
-          scannedItems.push(item);
-          broadcastLiveItem(item);
-        })
-      );
-
-      scannedItems.sort(
-        (a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()
-      );
-      res.json({ items: scannedItems });
-    } catch (err: unknown) {
-      res.status(502).json({
-        error:
-          err instanceof Error
-            ? `Failed to sync Gmail inbox: ${err.message}`
-            : 'Failed to sync Gmail inbox.',
-      });
-    }
-  });
-
-  // 2) Real Twilio WhatsApp Sandbox & Automation Webhook Ingestion
+  // 1) Real Twilio WhatsApp Sandbox & Automation Webhook Ingestion
   app.get('/api/webhooks/whatsapp', (_req, res) => {
     res.status(200).json({
       ok: true,
@@ -609,7 +705,7 @@ async function startServer() {
     res.status(200).json({ received: ingested.length, items: ingested });
   });
 
-  // 3) Real SMS Phone Relay & Twilio SMS Webhook Ingestion
+  // 2) Real SMS Phone Relay & Twilio SMS Webhook Ingestion
   app.get('/api/webhooks/sms', (_req, res) => {
     res.status(200).json({
       ok: true,
@@ -727,7 +823,7 @@ async function startServer() {
     res.status(200).json({ received: 1, item });
   });
 
-  app.post('/api/channels/test-webhook', (req, res) => {
+  app.post('/api/channels/test-webhook', async (req, res) => {
     const target = req.body?.channel === 'sms' ? 'sms' : 'whatsapp';
     const requestedPhone =
       typeof req.body?.phoneNumber === 'string'
@@ -776,11 +872,42 @@ async function startServer() {
       return;
     }
 
+    const testSender = '+1 (555) 842-0194';
+    const testBody =
+      'USPS: Package on hold due to unpaid customs fee ($2.99). Pay within 12 hours at https://bit.ly/3usps-redelivery-fee';
+
+    if (channelState.smsRelayTopic && smsStreamState === 'connected') {
+      try {
+        const relayResp = await fetch(
+          `https://ntfy.sh/${encodeURIComponent(channelState.smsRelayTopic)}`,
+          {
+            method: 'POST',
+            headers: {
+              Title: testSender,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              from: testSender,
+              to: targetPhone,
+              body: testBody,
+              messageId: `SM${Date.now()}`,
+            }),
+          }
+        );
+        if (relayResp.ok) {
+          res.status(200).json({ received: 1, relayed: true });
+          return;
+        }
+      } catch {
+        // Fall back to direct broadcast if outbound test post fails
+      }
+    }
+
     const parsed = parseSmsWebhookPayload({
       MessageSid: `SM${Date.now()}`,
-      From: '+1 (555) 842-0194',
+      From: testSender,
       To: targetPhone,
-      Body: 'USPS: Package on hold due to unpaid customs fee ($2.99). Pay within 12 hours at https://bit.ly/3usps-redelivery-fee',
+      Body: testBody,
     });
     if (!parsed) {
       res.status(400).json({ error: 'Unable to construct sample SMS payload.' });
@@ -804,6 +931,11 @@ async function startServer() {
       receivedAt: parsed.receivedAt,
       deterministic,
     };
+    if (channelState.smsPhone && !channelState.smsVerified) {
+      channelState.smsVerified = true;
+      savePersistedChannelState();
+      broadcastChannelStatus();
+    }
     broadcastLiveItem(item);
     res.status(200).json({ received: 1, item });
   });

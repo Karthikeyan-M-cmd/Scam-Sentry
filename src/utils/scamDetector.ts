@@ -53,6 +53,26 @@ const URL_SHORTENERS = new Set([
   'db.tt',
   'su.pr',
   'po.st',
+  'short.link',
+  'gg.gg',
+  'q.gs',
+  'ity.im',
+  'tr.im',
+  'shorte.st',
+  'clicky.me',
+  'tiny.pl',
+  'x.gd',
+  '2no.co',
+  'grabify.link',
+  'iplogger.org',
+  'clk.sh',
+  'ouo.io',
+  'short.gy',
+  'tini.cc',
+  'hyperurl.co',
+  'shr.lc',
+  'spr.ly',
+  'url.ie',
 ]);
 
 const HIGH_RISK_TLDS = new Set([
@@ -110,6 +130,26 @@ const HIGH_RISK_TLDS = new Set([
   'skin',
   'beauty',
   'fit',
+  'shop',
+  'store',
+  'online',
+  'site',
+  'live',
+  'digital',
+  'cloud',
+  'today',
+  'lat',
+  'casa',
+  'ooo',
+  'ws',
+  'ru',
+  'su',
+  'space',
+  'world',
+  'life',
+  'mobi',
+  'zone',
+  'agency',
 ]);
 
 const OFFICIAL_BRAND_DOMAINS: Record<string, string[]> = {
@@ -176,20 +216,76 @@ const OFFICIAL_BRAND_DOMAINS: Record<string, string[]> = {
   irs: ['irs.gov'],
   hmrc: ['gov.uk'],
   ezpass: ['e-zpassny.com', 'ezpassnj.com', 'ezpasspa.com'],
+  icloud: ['icloud.com', 'apple.com'],
+  outlook: ['outlook.com', 'live.com', 'microsoft.com'],
+  office365: ['office.com', 'microsoft.com'],
+  ebay: ['ebay.com', 'ebay.co.uk'],
+  walmart: ['walmart.com'],
+  target: ['target.com'],
+  bestbuy: ['bestbuy.com'],
+  geeksquad: ['bestbuy.com'],
+  norton: ['norton.com'],
+  mcafee: ['mcafee.com'],
+  airbnb: ['airbnb.com'],
+  booking: ['booking.com'],
+  zillow: ['zillow.com'],
+  fidelity: ['fidelity.com'],
+  schwab: ['schwab.com'],
+  vanguard: ['vanguard.com'],
+  navyfederal: ['navyfederal.org'],
+  santander: ['santander.co.uk', 'santanderbank.com'],
+  natwest: ['natwest.com'],
+  lloyds: ['lloydsbank.com'],
+  scotiabank: ['scotiabank.com'],
+  commbank: ['commbank.com.au'],
+  fastag: ['ihmcl.co.in', 'npci.org.in'],
+  parivahan: ['parivahan.gov.in'],
+  incometax: ['incometax.gov.in'],
+  flipkart: ['flipkart.com'],
+  meesho: ['meesho.com'],
+  disneyplus: ['disneyplus.com'],
+  discord: ['discord.com'],
+  twitch: ['twitch.tv'],
+  tiktok: ['tiktok.com'],
+  snapchat: ['snapchat.com'],
+  blockchain: ['blockchain.com'],
+  phantom: ['phantom.app'],
+  exodus: ['exodus.com'],
+  robinhood: ['robinhood.com'],
+  etrade: ['etrade.com'],
+  klarna: ['klarna.com'],
+  afterpay: ['afterpay.com'],
+  westernunion: ['westernunion.com'],
+  moneygram: ['moneygram.com'],
+  mygov: ['my.gov.au'],
+  centrelink: ['servicesaustralia.gov.au'],
+  dvla: ['gov.uk'],
 };
 
 const FREE_EMAIL_PROVIDERS = new Set([
   'gmail.com',
   'yahoo.com',
+  'yahoo.co.uk',
+  'yahoo.in',
   'hotmail.com',
   'outlook.com',
+  'live.com',
+  'msn.com',
   'aol.com',
   'proton.me',
   'protonmail.com',
   'icloud.com',
+  'me.com',
+  'mac.com',
   'yandex.com',
   'mail.ru',
   'gmx.com',
+  'zoho.com',
+  'rediffmail.com',
+  'tutanota.com',
+  'tuta.io',
+  'mail.com',
+  'inbox.com',
 ]);
 
 interface PatternRule {
@@ -211,7 +307,7 @@ const PATTERN_RULES: PatternRule[] = [
     detail: 'Uses urgent countdowns or suspension threats to force hasty action before verification.',
     severity: 'high',
     weight: 22,
-    regex: /\b(within\s+\d+\s+(?:hours?|hrs?|minutes?|mins?|days?)|expires?\s+in\s+\d+\s+(?:hours?|hrs?|minutes?|mins?|days?)|(?:\d+\s+hours?)\s+left|immediately|urgent(?:ly)?|asap|right\s+away|do\s+not\s+ignore|final\s+(?:warning|notice|reminder|attempt)|second\s+notice|last\s+(?:chance|warning)|time[- ]?sensitive|action\s+required|immediate\s+(?:action|attention|verification|response)\s+(?:required|needed)|act\s+(?:now|fast|immediately)|respond\s+(?:immediately|urgently|now)|without\s+delay|before\s+(?:it'?s?\s+too\s+late|midnight)|expires?\s+(?:today|soon|tonight|shortly|at\s+midnight)|due\s+(?:today|immediately)|failure\s+to\s+(?:verify|confirm|respond|comply|update)|avoid\s+(?:suspension|deactivation|termination|penalties|legal\s+action|service\s+(?:interruption|disruption)|account\s+closure|losing\s+access|late\s+fees)|temporary\s+hold|pending\s+(?:deactivation|suspension|closure|termination)|limited\s+access|account\s+(?:will\s+be|has\s+been)\s+(?:suspended|locked|terminated|restricted|frozen|disabled|deactivated|blocked|compromised)|your\s+access\s+(?:has\s+been|will\s+be)\s+(?:suspended|revoked|blocked|limited)|deactivated\s+(?:within|in|unless)|permanently\s+(?:closed|banned|deleted|suspended))\b/gi,
+    regex: /\b(within\s+\d+\s+(?:business\s+)?(?:hours?|hrs?|minutes?|mins?|days?)|expires?\s+in\s+\d+\s+(?:hours?|hrs?|minutes?|mins?|days?)|(?:\d+\s+hours?)\s+(?:left|to\s+(?:pay|verify|confirm|respond))|immediately|urgent(?:ly)?|asap|right\s+away|do\s+not\s+ignore|final\s+(?:warning|notice|reminder|attempt|demand|step\s+before\s+(?:closure|suspension|cancellation))|second\s+notice|last\s+(?:chance|warning|opportunity|day\s+to\s+(?:claim|verify|respond|update))|time[- ]?sensitive|time\s+is\s+running\s+out|action\s+required|immediate\s+(?:action|attention|verification|response)\s+(?:required|needed)|urgent\s+(?:attention|update|matter|notice|reply|verification)|act\s+(?:now|fast|immediately)|respond\s+(?:immediately|urgently|now|asap)|must\s+(?:verify|respond|act|update|confirm)\s+(?:within|before|today|immediately)|without\s+delay|before\s+(?:it'?s?\s+too\s+late|midnight|your\s+account\s+is\s+(?:closed|deleted|suspended))|deadline\s+(?:today|tonight|expires?)|expires?\s+(?:today|soon|tonight|shortly|at\s+midnight)|due\s+(?:today|immediately)|failure\s+to\s+(?:verify|confirm|respond|comply|update)|avoid\s+(?:suspension|deactivation|termination|penalties|legal\s+action|service\s+(?:interruption|disruption)|account\s+closure|losing\s+access|late\s+fees)|prevent\s+(?:account\s+)?(?:closure|suspension|lockout|deactivation)|temporary\s+hold|pending\s+(?:deactivation|suspension|closure|termination)|limited\s+access|account\s+(?:termination|on\s+hold|flagged|under\s+review|at\s+risk|scheduled\s+for\s+(?:deletion|closure|termination|suspension))|account\s+(?:will\s+be|has\s+been)\s+(?:suspended|locked|terminated|restricted|frozen|disabled|deactivated|blocked|compromised)|your\s+access\s+(?:has\s+been|will\s+be)\s+(?:suspended|revoked|blocked|limited)|service\s+(?:will\s+be\s+(?:suspended|terminated|disconnected|cut\s+off)|interruption\s+notice)|deactivated\s+(?:within|in|unless)|permanently\s+(?:closed|banned|deleted|suspended))\b/gi,
   },
   {
     id: 'credential-otp',
@@ -220,7 +316,7 @@ const PATTERN_RULES: PatternRule[] = [
     detail: 'Requests one-time passcodes, PINs, or private verification codes that legitimate services never ask you to share.',
     severity: 'critical',
     weight: 34,
-    regex: /\b(?:share|send|forward|reply\s+with|enter|confirm|verify|read\s+(?:me|out)|give\s+me|tell\s+me)\s+(?:the\s+|that\s+|this\s+|your\s+)?(?:\d{4,8}[- ]?digit\s+)?(?:otp|passcode|one[- ]?time\s+(?:password|passcode|pin|code)|verification\s+code|security\s+(?:code|digits)|auth(?:entication)?\s+code|mfa\s+code|2fa\s+code|login\s+code|whatsapp\s+code|telegram\s+code|secret\s+code|recovery\s+code|backup\s+code|reset\s+code|sms\s+code|text\s+code|confirmation\s+code|bank\s+otp|transaction\s+pin|upi\s+pin|mpin|card\s+pin|atm\s+pin|cvv|cvc|pin)\b|\baccidentally\s+sent\s+(?:you\s+)?a\s+(?:\d+[- ]?digit\s+)?code\b|\bsent\s+by\s+mistake\b|\bconfirm\s+your\s+\d{4,8}[- ]?digit\b|\bdo\s+not\s+disclose\b/gi,
+    regex: /\b(?:share|send|forward|reply\s+with|enter|confirm|verify|provide|read\s+(?:me|out)|give\s+me|tell\s+me)\s+(?:the\s+|that\s+|this\s+|your\s+)?(?:\d{4,8}[- ]?digit\s+)?(?:otp|passcode|one[- ]?time\s+(?:password|passcode|pin|code)|verification\s+code|security\s+(?:code|digits)|auth(?:entication)?\s+code|mfa\s+code|2fa\s+code|login\s+code|whatsapp\s+(?:linking|pair(?:ing)?|6[- ]?digit)?\s*code|telegram\s+(?:login\s+)?code|google\s+voice\s+(?:verification|code)|secret\s+(?:code|phrase)|recovery\s+code|backup\s+code|reset\s+code|sms\s+code|text\s+code|confirmation\s+code|bank\s+otp|transaction\s+pin|upi\s+pin|mpin|card\s+pin|atm\s+pin|passphrase|cvv|cvc|pin|ssn|dob|date\s+of\s+birth|social\s+security|mother'?s\s+maiden|routing\s+number|account\s+number|bank\s+account|card\s+number)\b|\b(?:\d[- ]?digit\s+google\s+voice\s+code|accidentally\s+sent\s+(?:you\s+)?a\s+(?:\d+[- ]?digit\s+)?code|sent\s+by\s+mistake|confirm\s+your\s+\d{4,8}[- ]?digit|do\s+not\s+disclose|approve\s+(?:the\s+)?(?:sign[- ]?in|login|push\s+(?:notification|prompt|request)|mfa\s+request)|tap\s+yes\s+(?:on\s+your\s+phone|to\s+approve)|did\s+you\s+(?:attempt|authorize|make)\s+this|fraud\s+alert[:\s]+reply\s+yes\s+or\s+no|reply\s+(?:yes|no|stop)\s+to\s+(?:confirm|verify|cancel)|quishing|scan\s+(?:this\s+|the\s+)?qr(?:\s+code)?\s+to\s+(?:receive|accept|claim|verify|pay|login)|enter\s+(?:your\s+)?upi\s+pin\s+to\s+(?:receive|claim)|receive\s+money\s+pin)\b/gi,
   },
   {
     id: 'credential-kyc',
@@ -229,7 +325,7 @@ const PATTERN_RULES: PatternRule[] = [
     detail: 'Pressures the recipient to click through and re-enter banking credentials, identity documents, or billing details.',
     severity: 'high',
     weight: 26,
-    regex: /\b(?:(?:re-?)?verify\s+(?:your\s+)?(?:identity|account|wallet|kyc|card|details|email|mailbox|banking|ownership|seed)|confirm\s+(?:your\s+)?(?:identity|account|payment|card|banking|ownership)|validate\s+(?:your\s+)?(?:account|mailbox|wallet|credentials)|re-?activate\s+(?:your\s+)?(?:account|card|sim|service|membership|subscription)|update\s+(?:your\s+)?(?:kyc|e-?kyc|billing(?:\s+address)?|payment\s+(?:method|info|details)|bank\s+(?:details|info)|card\s+details|credentials|login|profile|mobile\s+number|sim|aadhaar|pan(?:\s+card)?|ssn|social\s+security|tax\s+info)|kyc\s+(?:pending|expired|update|suspended|verification|incomplete)|sim\s+(?:blocked|suspended|deactivated|upgrade|swap)|account\s+(?:verification|validation|reactivation|recovery)\s+(?:required|needed|pending)|(?:billing|payment)\s+(?:problem|issue|error|failure|failed|declined|rejected|suspended|expired|on\s+hold)|card\s+(?:declined|suspended|blocked|expired|frozen|deactivated)|declined\s+transaction|password\s+(?:expired|compromised|reset\s+required|change\s+required)|re-?enter\s+(?:your\s+)?password|unlock\s+your\s+account|log\s*in\s+to\s+prevent|sign\s*in\s+to\s+(?:confirm|verify|avoid|cancel)|(?:synchronize|connect|import|restore|rectify|whitelist)\s+(?:your\s+)?(?:wallet|metamask)|claim\s+(?:airdrop|tokens)|dapp\s+sync|mailbox\s+(?:is\s+full|quota\s+exceeded|storage\s+full)|(?:unusual|unauthorized|suspicious)\s+(?:sign[- ]?in|login|activity|attempt|transaction|charge|transfer|device|ip|location|purchase|withdrawal)(?:\s+detected)?|unrecognized\s+(?:device|browser|location|login|sign[- ]?in|ip)|new\s+device\s+(?:login|detected|signed\s+in)|someone\s+(?:tried|attempted)\s+to\s+(?:log\s*in|access|sign\s*in)|click\s+(?:below|here|the\s+link)\s+to\s+(?:verify|confirm|restore|unlock|claim|avoid))\b/gi,
+    regex: /\b(?:(?:re-?)?verify\s+(?:your\s+)?(?:identity|account|wallet|kyc|card|details|email|mailbox|banking|ownership|seed)|re-?confirm\s+(?:your\s+)?(?:card|bank|account|billing|login)|confirm\s+(?:your\s+)?(?:identity|account|payment|card|banking|ownership)|validate\s+(?:your\s+)?(?:account|mailbox|wallet|credentials|seed|dapp|node)|re-?activate\s+(?:your\s+)?(?:account|card|sim|service|membership|subscription)|update\s+(?:your\s+)?(?:kyc|e-?kyc|billing(?:\s+address)?|payment\s+(?:method|info|details)|bank\s+(?:details|info)|card\s+details|credentials|login|profile|mobile\s+number|sim|aadhaar|pan(?:\s+card)?|ssn|social\s+security|tax\s+info)|link\s+(?:your\s+)?(?:pan|aadhaar)|(?:kyc|e-?kyc|pan|aadhaar|fastag|paytm|phonepe|gpay|upi)\s+(?:pending|expired|update|suspended|blocked|deactivated|verification|incomplete|kyc|cashback)|sim\s+(?:blocked|suspended|deactivated|upgrade|swap|replacement|re-?verification)|esim\s+(?:activation|upgrade|transfer)\s+(?:required|pending|detected)|call\s+forwarding\s+(?:enabled|activated)|national\s+insurance\s+number\s+(?:suspended|compromised)|medicare\s+card\s+(?:replacement|update|suspended)|(?:nhs\s+(?:pass|covid\s+pass|refund)|centrelink\s+(?:payment|update|claim)|mygov\s+(?:refund|message|update))|account\s+(?:verification|validation|reactivation|recovery)\s+(?:required|needed|pending)|(?:billing|payment)\s+(?:problem|issue|error|failure|failed|declined|rejected|suspended|expired|on\s+hold)|card\s+(?:declined|suspended|blocked|expired|frozen|deactivated|upgrade\s+offer)|credit\s+limit\s+increase\s+approved|cibil\s+(?:score|alert|update)|insurance\s+(?:policy\s+)?(?:lapsed|expired|renewal\s+failed)|declined\s+transaction|transaction\s+flagged|attempting\s+to\s+charge|beneficiary\s+(?:added|activation|removal)|new\s+payee\s+added|password\s+(?:expired|compromised|leak|reset\s+required|change\s+required)|compromised\s+(?:credentials|password|account)|data\s+breach\s+alert|session\s+expired|re-?enter\s+(?:your\s+)?password|unlock\s+your\s+account|secure\s+your\s+account\s+now|move\s+(?:your\s+)?(?:money|funds)\s+to\s+(?:a\s+)?safe\s+account|transfer\s+(?:your\s+)?(?:money|funds)\s+to\s+(?:a\s+)?safe\s+account|protect\s+your\s+funds|enable\s+(?:macros|editing|content)|(?:view|open)\s+(?:the\s+)?attached\s+(?:invoice|document|remittance|file|pdf|zip)|log\s*in\s+to\s+prevent|sign\s*in\s+to\s+(?:confirm|verify|avoid|cancel)|(?:synchronize|connect|import|restore|rectify|whitelist)\s+(?:your\s+)?(?:wallet|metamask|dapp)|dapp\s+(?:sync|rectification|validation)|airdrop\s+(?:claim|eligibility|verification)|claim\s+(?:airdrop|tokens)|mint\s+(?:free\s+)?nft|frozen\s+wallet|aml\s+(?:verification|check|clearance)\s+(?:required|fee)|mailbox\s+(?:is\s+full|quota\s+exceeded|storage\s+full)|cloud\s+storage\s+suspended|storage\s+(?:almost\s+)?full\s+upgrade|(?:unusual|unauthorized|suspicious)\s+(?:sign[- ]?in|login|activity|attempt|transaction|charge|transfer|device|ip|location|purchase|withdrawal|access|debit|wire)(?:\s+detected)?|unrecognized\s+(?:device|browser|location|login|sign[- ]?in|ip)|new\s+device\s+(?:login|detected|signed\s+in)|someone\s+(?:tried|attempted)\s+to\s+(?:log\s*in|access|sign\s*in)|if\s+this\s+was(?:n'?t|\s+not)\s+you\s+(?:click|tap|verify|cancel)|verify\s+(?:to\s+)?(?:cancel|stop|reverse)\s+(?:this\s+)?(?:transaction|charge|transfer|order)|click\s+(?:below|here|the\s+link)\s+to\s+(?:verify|confirm|restore|unlock|claim|avoid))\b/gi,
   },
   {
     id: 'tech-support-remote',
@@ -238,7 +334,7 @@ const PATTERN_RULES: PatternRule[] = [
     detail: 'Impersonates antivirus or support teams with bogus auto-renewal charges or asks to install remote desktop tools.',
     severity: 'high',
     weight: 28,
-    regex: /\b(?:(?:norton|mcafee|geek\s+squad|windows\s+defender|microsoft\s+defender|avast|kaspersky|bitdefender|webroot|trend\s+micro|totalav|paypal\s+security|apple\s+support|amazon\s+prime\s+support)\s+(?:auto[- ]?renewal|subscription|invoice|expired|support|billing)|annual\s+(?:membership|protection|plan)\s+(?:renewed|auto[- ]?renewed|charged)|(?:charged|unauthorized\s+(?:debit|charge)\s+of)\s+\$?\d{2,4}(?:\.\d{2})?\s+(?:today|automatically)?|call\s+(?:our\s+)?(?:helpline|toll[- ]?free|support|cancellation\s+(?:desk|department)|refund\s+department|billing\s+department)\s+(?:at|immediately|now|to\s+cancel)|call\s+(?:immediately|now)?\s*to\s+(?:cancel|stop|block|reverse)(?:\s+and\s+get\s+(?:a\s+)?)?(?:refund)?|(?:install|download)\s+(?:anydesk|teamviewer|ultraviewer|rustdesk|quicksupport|screen\s+connect|logmein|splashtop|supremo|ammyy)|share\s+your\s+(?:anydesk|teamviewer)\s+(?:id|code)|remote\s+(?:session|support\s+app|assistance\s+tool)|(?:device|computer|mac|pc|iphone|android|ip)\s+(?:is\s+(?:infected|compromised|hacked|at\s+risk)|has\s+been\s+compromised)(?:\s+with\s+\d+\s+viruses)?|trojan\s+(?:detected|infection))\b/gi,
+    regex: /\b(?:(?:norton|mcafee|geek\s+squad|windows\s+defender|microsoft\s+defender|avast|kaspersky|bitdefender|webroot|trend\s+micro|totalav|paypal\s+security|apple\s+support|amazon\s+prime\s+support)\s+(?:auto[- ]?renewal|subscription|invoice|expired|support|billing|refund|cancellation)|annual\s+(?:membership|protection|plan)\s+(?:renewed|auto[- ]?renewed|charged)|(?:thank\s+you\s+for\s+your\s+order\s+of|invoice\s+of)\s+\$?\d{3,5}(?:\.\d{2})?|cancel\s+this\s+order\s+immediately|(?:charged|auto[- ]?debited|unauthorized\s+(?:debit|charge)\s+of)\s+\$?\d{2,4}(?:\.\d{2})?\s+(?:today|automatically)?|call\s+(?:our\s+)?(?:helpline|helpdesk|toll[- ]?free|support(?:\s+line)?|cancellation\s+(?:desk|department|team)|refund\s+(?:department|team)|billing\s+(?:department|team))\s+(?:at|immediately|now|to\s+cancel)|call\s+(?:immediately|now)?\s*to\s+(?:cancel|stop|block|reverse)(?:\s+and\s+get\s+(?:a\s+)?)?(?:refund)?|(?:install|download)\s+(?:anydesk|teamviewer|ultraviewer|rustdesk|quicksupport|screen\s*connect|logmein|splashtop|supremo|ammyy|zoho\s+assist|connectwise|gotoassist|chrome\s+remote\s+desktop)|share\s+your\s+(?:anydesk|teamviewer|zoho\s+assist)\s+(?:id|code)|(?:allow|grant)\s+remote\s+(?:access|control)|remote\s+(?:session|support\s+app|assistance\s+tool)|screen\s+sharing\s+app|(?:windows|system|microsoft|apple|safari|chrome)\s+security\s+(?:warning|alert|lockdown)|(?:defender\s+alert|firewall\s+(?:expired|disabled|breached)|blue\s+screen|bsod|system\s+locked)|error\s+code\s+#?[a-z0-9-]{4,}|(?:device|computer|mac|pc|iphone|android|ip|windows)\s+(?:is\s+(?:infected|compromised|hacked|at\s+risk)|has\s+been\s+(?:compromised|locked))(?:\s+with\s+\d+\s+viruses)?|(?:trojan|spyware|virus(?:es)?)\s+(?:detected|found|infection)|ransomware|keylogger)\b/gi,
   },
   {
     id: 'financial-wire-giftcard',
@@ -247,7 +343,7 @@ const PATTERN_RULES: PatternRule[] = [
     detail: 'Mentions gift cards, crypto transfers, upfront fees, or urgent wire payments—hallmarks of financial fraud.',
     severity: 'critical',
     weight: 35,
-    regex: /\b(?:gift\s+cards?|apple\s+pay\s+card|itunes\s+card|steam\s+card|google\s+play\s+card|razer\s+gold|target\s+gift\s+card|amazon\s+gift\s+card|best\s+buy\s+gift\s+card|walmart\s+gift\s+card|sephora\s+gift\s+card|ebay\s+gift\s+card|vanilla\s+visa|paysafecard|prepaid\s+debit\s+card|scratch\s+off\s+the\s+pin|photo\s+of\s+the\s+(?:card|receipt|back\s+of\s+card)|wire\s+transfer|money\s+order|cashier'?s\s+check|mobile\s+deposit|send\s+(?:via|through|using)\s+(?:zelle|venmo|cash\s*app|bitcoin|crypto|western\s+union|moneygram|wire)|send\s+(?:money|funds|cash|payment)\s+(?:urgently|immediately|now|today)|bitcoin|btc|usdt|ethereum|eth|solana|tether|crypto\s+(?:wallet|airdrop|giveaway|doubler|staking\s+reward)|wallet\s+drainer|seed\s+phrase|recovery\s+phrase|metamask\s+phrase|trust\s+wallet\s+phrase|private\s+key|\d{2}[- ]word\s+(?:phrase|recovery|mnemonic)|zelle|cash\s*app\s+(?:me|tag|flip)|venmo\s+me\s+urgently|overdue\s+invoice|unpaid\s+(?:customs|toll|duty|shipping|postage|freight|import)\s+(?:fee|tax)|(?:upfront|processing|activation|clearance|advance|brokerage|release|unlock|gas)\s+fee|verification\s+deposit|security\s+deposit\s+required|pay\s+(?:a\s+)?small\s+fee\s+to\s+(?:release|unlock|claim)|pre-?approved\s+loan|instant\s+loan\s+approved|no\s+credit\s+check|guaranteed\s+loan|debt\s+(?:forgiveness|relief|cancellation)\s+program|student\s+loan\s+(?:forgiveness|discharge))\b/gi,
+    regex: /\b(?:gift\s+cards?|apple\s+(?:pay\s+)?card|itunes\s+card|steam\s+(?:wallet\s+)?card|google\s+play\s+card|razer\s+gold|target\s+gift\s+card|amazon\s+gift\s+card|best\s+buy\s+gift\s+card|walmart\s+gift\s+card|sephora\s+gift\s+card|ebay\s+gift\s+card|roblox\s+gift\s+card|xbox\s+gift\s+card|playstation\s+gift\s+card|send\s+(?:steam|apple|itunes|google\s+play|razer)\s+card|vanilla\s+visa|paysafe(?:card)?|neosurf|green\s+dot\s+moneypak|prepaid\s+debit\s+card|scratch\s+off\s+the\s+pin|photo\s+of\s+the\s+(?:card|receipt|back\s+of\s+card)|wire\s+transfer|money\s+order|cashier'?s\s+check|fake\s+check|cash\s+the\s+check|send\s+(?:the\s+)?rest\s+back|return\s+the\s+excess|reimburse\s+the\s+mover|mobile\s+(?:check\s+)?deposit|deposit\s+this\s+check|equipment\s+(?:check|reimbursement|deposit)|send\s+(?:via|through|using)\s+(?:zelle|venmo|cash\s*app|bitcoin|crypto|western\s+union|moneygram|ria\s+money\s+transfer|wire)|western\s+union|moneygram|send\s+(?:money|funds|cash|payment)\s+(?:urgently|immediately|now|today)|bitcoin(?:\s+(?:atm|address\s+below))?|crypto\s+(?:kiosk|wallet|airdrop|giveaway|doubler|relief\s+fund|staking\s+reward|(?:recovery|reclamation|unlock)\s+fee)|urgent\s+charity\s+donation|deposit\s+cash\s+at\s+(?:a\s+)?(?:bitcoin|crypto)\s+(?:atm|machine|kiosk)|btc|usdt(?:\s+(?:mining|staking|liquidity|node))?|ethereum|eth|solana|tether|defi\s+(?:mining|node|airdrop)|liquidity\s+(?:pool|mining)\s+(?:voucher|certificate|reward)|wallet\s+drainer|seed\s+phrase|recovery\s+phrase|metamask\s+phrase|trust\s+wallet\s+phrase|private\s+key|\d{2}[- ]word\s+(?:phrase|recovery|mnemonic)|pig\s+butchering|money\s+mule|inheritance|next\s+of\s+kin|unclaimed\s+estate|deceased\s+client|diplomatic\s+(?:box|parcel|courier)|trapped\s+funds|million\s+dollars|zelle(?:\s+(?:business\s+account|upgrade|limit|verification))?|upgrade\s+(?:your\s+)?(?:zelle|venmo|cash\s*app|paypal)\s+to\s+(?:a\s+)?business\s+account|buyer\s+paid\s+extra|send\s+back\s+the\s+difference|cash\s*app\s+(?:me|tag|flip|clearance|fee)|venmo\s+me\s+urgently|overdue\s+(?:invoice|bill)|unpaid\s+(?:customs|toll|duty|shipping|postage|freight|import)\s+(?:fee|tax)|(?:upfront|processing|activation|clearance|advance|brokerage|release|unlock|gas|remittance|shipping\s+agent|withdrawal|apartment\s+viewing|pet\s+shipping)\s+fee|pay\s+(?:the\s+)?(?:tax|gas|liquidity|aml|verification)\s+fee\s+to\s+withdraw|unlock\s+(?:your\s+)?withdrawal|pay\s+ransom|ransom\s+demand|verification\s+deposit|refundable\s+(?:security\s+)?deposit|key\s+deposit|puppy\s+deposit|airline\s+pet\s+courier|landlord\s+(?:overseas|abroad)|send\s+(?:a\s+)?deposit\s+to\s+hold|first\s+month(?:'s)?\s+(?:rent\s+)?upfront|security\s+deposit\s+required|pay\s+(?:a\s+)?small\s+fee\s+to\s+(?:release|unlock|claim)|pre-?approved\s+loan|instant\s+loan\s+approved|no\s+credit\s+check|guaranteed\s+loan|debt\s+(?:forgiveness|relief|cancellation)\s+program|student\s+loan\s+(?:forgiveness|discharge))\b/gi,
   },
   {
     id: 'financial-prize-job',
@@ -256,7 +352,7 @@ const PATTERN_RULES: PatternRule[] = [
     detail: 'Promises windfall prizes, crypto investment returns, unclaimed refunds, or abnormally high daily pay for simple online tasks.',
     severity: 'high',
     weight: 26,
-    regex: /\b(?:congratulations!?\s+you(?:'ve|\s+have)?\s+(?:been\s+selected|won)|you(?:'ve|\s+have)?\s+won|selected\s+as\s+(?:a\s+|the\s+)?winner|lucky\s+(?:winner|draw|recipient)|cash\s+prize|grand\s+prize|lottery\s+winner|sweepstakes|jackpot|mega\s+millions|powerball|free\s+(?:iphone|ipad|macbook|gift|voucher|crypto|spins)|claim\s+(?:before\s+it\s+expires|your\s+(?:prize|reward|refund|rebate|bonus|grant|compensation))|redeem\s+(?:your\s+)?(?:points|reward|gift|bonus|voucher)\s+(?:today|now|before)|points\s+(?:expiring|about\s+to\s+expire)|unclaimed\s+(?:funds|refund|package|inheritance|grant|tax\s+refund|settlement|compensation|dividend|reward)|earn\s+\$?\d{2,4}\s*(?:\/|\s+per\s+)?(?:day|hour)|make\s+\$?\d{3,5}\s+(?:weekly|monthly|a\s+week|a\s+day)|daily\s+commission|passive\s+income|easy\s+money|sign[- ]?up\s+bonus|mystery\s+shopper|data\s+entry\s+remote|part[- ]time\s+remote\s+task|liking\s+videos|youtube\s+subscribe\s+(?:task|job)|hotel\s+booking\s+optimization|app\s+review\s+task|rate\s+(?:apps|movies|hotels|products)\s+(?:and\s+earn|for\s+\$?\d+)|recharge\s+to\s+complete\s+order|work\s+from\s+home\s+earn\s+\$?\d+|recruiter\s+from\s+(?:indeed|linkedin|glassdoor|tiktok|amazon|youtube)|risk[- ]?free\s+(?:profit|investment|returns?|trading)|guaranteed\s+(?:profit|income|returns?|daily\s+return|roi|\d+%\s+(?:return|profit|apy))|double\s+your\s+(?:bitcoin|crypto|money|deposit|investment)|insider\s+(?:tip|trading|signal)|forex\s+(?:bot|vip|signals?)|binary\s+options|(?:whatsapp|telegram)\s+(?:investment|vip\s+signals?)\s+group)\b/gi,
+    regex: /\b(?:congratulations!?\s+you(?:'ve|\s+have)?\s+(?:been\s+selected|won)|you(?:'ve|\s+have)?\s+won|won\s+(?:a\s+)?(?:prize|lottery|raffle|giveaway|sweepstakes|gift\s+card|iphone|cash)|selected\s+as\s+(?:a\s+|the\s+)?winner|lucky\s+(?:winner|draw|recipient|order)|cash\s+prize|grand\s+prize|lottery\s+winner|(?:kbc|kaun\s+banega\s+crorepati|whatsapp|jio|amazon|flipkart|meesho)\s+(?:lottery|lucky\s+draw|spin\s+and\s+win)|gpay\s+scratch\s+card|sweepstakes|jackpot|mega\s+millions|powerball|free\s+(?:iphone|ipad|macbook|gift|voucher|crypto|spins)|claim\s+(?:now|here|today|immediately|before\s+it\s+expires|your\s+(?:free|cash|money|gift|voucher|payout|settlement|winnings|inheritance|prize|reward|refund|rebate|bonus|grant|compensation|loyalty\s+points|reward\s+points))|release\s+your\s+payout|redeem\s+(?:your\s+)?(?:points|reward|gift|bonus|voucher)\s+(?:today|now|before)|(?:reward\s+)?points?\s+(?:about\s+to\s+expire|expiring)|cashback\s+(?:claim|reward\s+waiting)|(?:tax\s+rebate|refund)\s+available|(?:cost\s+of\s+living|energy\s+bill|council\s+tax|irs\s+stimulus)\s+(?:payment|rebate|relief)|unclaimed\s+(?:funds|refund|package|inheritance|grant|tax\s+refund|settlement|compensation|dividend|reward)|earn\s+\$?\d{2,4}\s*(?:\/|\s+per\s+)?(?:day|hour)|no\s+experience\s+needed\s+earn\s+\$?\d+|make\s+\$?\d{3,5}\s+(?:weekly|monthly|a\s+week|a\s+day)|daily\s+commission|passive\s+income|easy\s+money|sign[- ]?up\s+bonus|training\s+bonus|task\s+scam|combo\s+order|negative\s+balance|upgrade\s+vip\s+level|merchant\s+(?:orders|tasks)|click\s+tasks?|mystery\s+shopper|data\s+entry\s+remote|part[- ]time\s+remote\s+task|remote\s+payroll\s+(?:clerk|assistant)|check\s+deposit\s+for\s+(?:home\s+office\s+)?equipment|salary\s+(?:paid\s+)?in\s+(?:usdt|crypto|bitcoin)|liking\s+videos|youtube\s+subscribe\s+(?:task|job)|hotel\s+booking\s+optimization|app\s+(?:review|optimization)\s+(?:job|task|role)|rate\s+(?:apps|movies|hotels|products)\s+(?:and\s+earn|for\s+\$?\d+)|recharge\s+to\s+complete\s+order|work\s+from\s+home\s+earn\s+\$?\d+|(?:recruiter|hiring\s+manager)\s+(?:from|at)\s+(?:indeed|linkedin|glassdoor|tiktok|amazon|youtube|ziprecruiter)|(?:telegram|whatsapp)\s+(?:recruiter|hr\s+manager|mentor)|(?:elon\s+musk|mrbeast|tesla|spacex)\s+(?:giveaway|crypto|airdrop)|(?:ai|quantum\s+ai)\s+(?:trading|crypto)\s+bot|risk[- ]?free\s+(?:profit|investment|returns?|trading)|zero\s+risk\s+(?:returns?|profit|arbitrage)|guaranteed\s+(?:profit|income|returns?|daily\s+(?:return|profit|payout|income|yield)|roi|\d+%\s+(?:return|profit|apy))|high[- ]yield\s+(?:crypto|investment)\s+(?:pool|plan)|yield\s+farming\s+(?:bonus|guaranteed)|profit\s+sharing\s+(?:plan|signal)|trading\s+(?:mentor|professor|assistant|signal\s+group)|double\s+your\s+(?:bitcoin|crypto|money|deposit|investment)|insider\s+(?:tip|trading|signal)|forex\s+(?:bot|vip|signals?)|binary\s+options|(?:whatsapp|telegram)\s+(?:investment|vip\s+signals?)\s+group)\b/gi,
   },
   {
     id: 'govt-legal-extortion',
@@ -265,17 +361,17 @@ const PATTERN_RULES: PatternRule[] = [
     detail: 'Threatens arrest warrants, court summons, tax seizures, or leaked webcam recordings to coerce immediate payment.',
     severity: 'critical',
     weight: 30,
-    regex: /\b(?:arrest\s+warrant|bench\s+warrant|digital\s+arrest|cyber\s+crime\s+department|federal\s+(?:bureau|trade\s+commission|court|reserve|agent|investigation)|department\s+of\s+(?:justice|treasury|homeland\s+security)|police\s+(?:complaint|notice|summons|investigation)|court\s+(?:summons|appearance|order)|subpoena|criminal\s+(?:charges|record|investigation|indictment)|money\s+laundering|drug\s+trafficking|contraband\s+parcel|legal\s+action\s+(?:will\s+be\s+taken|initiated|filed)|lawsuit\s+filed|social\s+security\s+(?:suspended|compromised)|passport\s+(?:suspended|cancelled|flagged)|visa\s+(?:cancelled|revoked|flagged)|immigration\s+(?:violation|notice|deportation)|trai\s+(?:disconnection|notice)|ed\s+notice|enforcement\s+directorate|irs\s+(?:audit|lien|warrant|refund|penalty)|tax\s+(?:evasion|refund\s+pending|arrears|rebate)|customs\s+seizure|illegal\s+package\s+in\s+your\s+name|(?:seize|freeze)\s+your\s+(?:assets|bank\s+account|property|ssn)|blackmail|sextortion|compromising\s+(?:video|photos|footage)|webcam\s+(?:hacked|recorded|footage)|recorded\s+you\s+through\s+your\s+camera|private\s+(?:videos|photos)\s+will\s+be\s+sent\s+to\s+(?:your\s+)?contacts|installed\s+(?:spyware|pegasus|trojan)\s+on\s+your\s+device|to\s+(?:delete|prevent\s+leak|avoid\s+release))\b/gi,
+    regex: /\b(?:(?:arrest|bench|non-?bailable)\s+warrant|warrant\s+for\s+your\s+arrest|digital\s+arrest|cyber\s+(?:crime\s+department|cell\s+(?:notice|complaint|summons))|fir\s+(?:registered|filed)\s+against\s+you|federal\s+(?:bureau|trade\s+commission|court|reserve|agent|investigation)|department\s+of\s+(?:justice|treasury|homeland\s+security)|police\s+(?:complaint|notice|summons|investigation)|(?:court|high\s+court|lok\s+adalat)\s+(?:summons|appearance|order|notice)|supreme\s+court\s+notice|court\s+date|bailiff\s+(?:notice|warrant)|collection\s+agency|debt\s+collector|final\s+demand\s+notice|subpoena|criminal\s+(?:charges|record|investigation|indictment)|money\s+laundering|drug\s+trafficking|contraband\s+parcel|narcotics\s+(?:control\s+bureau|department|parcel|seizure)|fedex\s+(?:illegal|contraband|drugs)\s+parcel|your\s+aadhaar\s+(?:was\s+used|has\s+been\s+linked\s+to)|legal\s+(?:action\s+(?:will\s+be\s+taken|initiated|filed)|notice)|lawsuit\s+filed|wage\s+garnishment|student\s+loan\s+garnishment|property\s+lien|social\s+security\s+(?:suspended|compromised)|national\s+insurance\s+number|passport\s+(?:suspended|cancelled|flagged)|visa\s+(?:cancelled|revoked|flagged)|immigration\s+(?:violation|notice|deportation)|trai\s+(?:disconnection|notice)|ed\s+notice|enforcement\s+directorate|(?:irs|hmrc|cra|ato|dvla)\s+(?:audit|lien|warrant|refund|rebate|debt|investigation|penalty|notice|fine|tax)|tax\s+(?:evasion|refund\s+pending|arrears|rebate)|e-?challan|(?:traffic|pending)\s+challan|challan\s+(?:payment|notice|fine|overdue)|customs\s+(?:seizure|officer|investigation|hold|detained\s+parcel)|illegal\s+package\s+in\s+your\s+name|(?:seize|freeze)\s+your\s+(?:assets|bank\s+account|property|ssn)|blackmail|sextortion|compromising\s+(?:video|photos|footage)|leaked\s+(?:intimate|private)\s+(?:video|photos)|sexually\s+explicit|visited\s+adult|your\s+contacts\s+will\s+see|pixel\s+tracking|deepfake|voice\s+clone|kidnapped|do\s+not\s+call\s+police|webcam\s+(?:hacked|recorded|footage)|compromised\s+device\s+camera|recorded\s+you\s+through\s+your\s+camera|i\s+have\s+(?:your\s+)?(?:passwords?|browsing\s+history|webcam\s+video)|private\s+(?:videos|photos)\s+will\s+be\s+sent\s+to\s+(?:your\s+)?contacts|installed\s+(?:spyware|pegasus|trojan)\s+on\s+your\s+device|to\s+(?:delete|prevent\s+leak|avoid\s+release))\b/gi,
   },
   {
     id: 'whatsapp-family-pretext',
     category: 'brand_impersonation',
     title: 'New Number / Family Emergency Pretext',
-    detail: 'Classic WhatsApp or SMS impersonation claiming a lost phone or requesting an urgent emergency transfer.',
+    detail: 'Classic WhatsApp or SMS impersonation claiming a lost phone, wrong-number friendship lure, or urgent emergency transfer.',
     severity: 'critical',
     weight: 32,
     channels: ['whatsapp', 'sms'],
-    regex: /\b(?:(?:hi|hey)\s+(?:mom|mum|dad|grandma|grandpa|auntie|uncle|sis|bro)|this\s+is\s+my\s+new\s+number|save\s+my\s+new\s+number|delete\s+my\s+old\s+number|changed\s+my\s+number|dropped\s+my\s+phone|lost\s+my\s+(?:phone|wallet|card)|phone\s+(?:broke|fell\s+in\s+water|is\s+broken|got\s+stolen|stopped\s+working)|texting\s+from\s+a\s+friend'?s\s+number|bank\s+card\s+(?:isn'?t|not)\s+working|need\s+you\s+to\s+pay\s+a\s+bill\s+for\s+me|cannot\s+access\s+my\s+banking\s+app|need\s+(?:an\s+emergency\s+transfer|help\s+urgently|cash\s+right\s+now|money\s+desperately)|urgent\s+favor|pay\s+(?:you|him)\s+back\s+tomorrow|stuck\s+at\s+the\s+airport|stuck\s+in\s+(?:hospital|customs|immigration|police\s+station)|hospital\s+bill|bail\s+money|customs\s+duty\s+for\s+my\s+luggage|send\s+the\s+money\s+to\s+my\s+friend'?s\s+account|stranded\s+(?:overseas|abroad)|don'?t\s+(?:call\s+this\s+number|tell\s+anyone)|keep\s+it\s+between\s+us)\b/gi,
+    regex: /\b(?:(?:hi|hey)\s+(?:mom|mum|dad|grandma|grandpa|auntie|uncle|sis|bro)|this\s+is\s+my\s+new\s+number|new\s+whatsapp\s+number|save\s+my\s+new\s+number|delete\s+my\s+old\s+number|changed\s+my\s+number|dropped\s+my\s+phone|lost\s+my\s+(?:phone|wallet|card|passport)|(?:old\s+)?phone\s+(?:broke|fell\s+in\s+water|is\s+broken|got\s+(?:stolen|damaged)|stopped\s+working)|texting\s+from\s+a\s+friend'?s\s+number|bank\s+card\s+(?:isn'?t|not)\s+working|locked\s+out\s+of\s+my\s+bank(?:ing)?\s+app|need\s+you\s+to\s+pay\s+a\s+bill\s+for\s+me|need\s+to\s+pay\s+(?:a\s+contractor|hospital|rent|emergency\s+bill)\s+today|need\s+money\s+for\s+(?:flight|ticket|visa|food|surgery)|cannot\s+access\s+my\s+banking\s+app|can\s+you\s+(?:lend|spot|transfer)\s+me\s+\$?\d+|need\s+(?:an\s+emergency\s+transfer|help\s+urgently|cash\s+right\s+now|money\s+desperately)|urgent\s+favor|(?:will\s+)?pay\s+(?:you|him)\s+back\s+(?:tomorrow|tonight|asap|when\s+i\s+get\s+home)|(?:stuck|trapped)\s+at\s+(?:the\s+)?(?:airport|customs)|stuck\s+(?:in\s+(?:hospital|customs|immigration|police\s+station)|offshore)|(?:military\s+base|peacekeeping\s+mission|oil\s+rig|deployment)|hospital\s+bill|bail\s+money|customs\s+duty\s+for\s+my\s+luggage|send\s+the\s+money\s+to\s+my\s+friend'?s\s+account|stranded\s+(?:overseas|abroad)|don'?t\s+(?:call\s+this\s+number|tell\s+anyone)|keep\s+it\s+between\s+us|sorry\s+wrong\s+(?:number|person)|my\s+assistant\s+(?:saved|entered)\s+your\s+number|verify\s+it'?s\s+you\s+by\s+sending\s+the\s+code)\b/gi,
   },
   {
     id: 'email-bec-executive',
@@ -285,7 +381,7 @@ const PATTERN_RULES: PatternRule[] = [
     severity: 'high',
     weight: 28,
     channels: ['email'],
-    regex: /\b(?:are\s+you\s+(?:at\s+your\s+desk|free\s+right\s+now|available\s+for\s+a\s+quick\s+task)|let\s+me\s+know\s+when\s+you\s+get\s+this|need\s+a\s+quick\s+favor\s+from\s+you|keep\s+this\s+confidential|handle\s+this\s+discreetly|process\s+this\s+payment\s+today|wire\s+(?:the\s+)?funds\s+(?:today|asap|immediately)|urgent\s+wire\s+transfer|kindly\s+revert\s+with\s+receipt|stuck\s+in\s+a\s+meeting|can'?t\s+talk\s+on\s+the\s+phone|reply\s+only\s+by\s+email|new\s+beneficiary\s+(?:account|details)|bank\s+account\s+changed|change\s+(?:our\s+|my\s+)?(?:direct\s+deposit|bank\s+account|routing\s+number|wire\s+instructions)|updated\s+(?:bank\s+details|remittance\s+details|payment\s+instructions)|vendor\s+payment\s+update|payroll\s+update\s+request|purchase\s+(?:some\s+)?gift\s+cards\s+for\s+(?:clients|staff|team)|send\s+me\s+your\s+(?:cell|whatsapp|mobile)\s+number\s+urgently|docusign\s+(?:document|agreement)\s+(?:ready|pending|expired)|shared\s+(?:an\s+encrypted|a\s+protected)\s+(?:file|document|pdf)|voicemail\s+(?:message|notification)\s+attached|w-?2\s+(?:forms?|copies|request)|tax\s+documents?\s+urgently)\b/gi,
+    regex: /\b(?:are\s+you\s+(?:at\s+your\s+desk|free\s+right\s+now|available\s+(?:for\s+a\s+quick\s+task|by\s+email|for\s+a\s+moment))|let\s+me\s+know\s+when\s+you\s+get\s+this|need\s+(?:a\s+quick\s+favor\s+from\s+you|you\s+to\s+run\s+an\s+errand)|keep\s+this\s+confidential|handle\s+this\s+discreetly|please\s+treat\s+as\s+(?:urgent|confidential)|reimburse\s+you\s+later|(?:bank\s+manager|fraud\s+department|compliance\s+team)|process\s+this\s+payment\s+today|wire\s+(?:the\s+)?funds\s+(?:today|asap|immediately)|urgent\s+(?:wire\s+transfer|invoice\s+attached|vendor\s+(?:invoice|remittance))|remittance\s+advice\s+attached|kindly\s+revert\s+with\s+receipt|(?:stuck\s+)?in\s+a\s+(?:board\s+)?meeting(?:\s+can'?t\s+answer)?|can'?t\s+talk\s+on\s+the\s+phone|reply\s+only\s+by\s+email|new\s+(?:beneficiary\s+(?:account|details)|bank\s+(?:account|routing)\s+for\s+payroll)|bank\s+account\s+changed|iban\s+(?:changed|updated)|ach\s+(?:details|routing|payment)\s+(?:update|changed)|change\s+(?:our\s+|my\s+)?(?:direct\s+deposit|bank\s+account|routing\s+number|wire\s+instructions)|updated\s+(?:bank\s+details|remittance\s+details|payment\s+instructions|ach\s+(?:instructions|form))|vendor\s+payment\s+update|payroll\s+update\s+request|purchase\s+(?:some\s+)?gift\s+cards\s+for\s+(?:clients|staff|team)|send\s+(?:the\s+)?gift\s+card\s+codes?\s+(?:to\s+me|via\s+email|asap)|send\s+me\s+your\s+(?:cell|whatsapp|mobile)\s+number\s+urgently|(?:docusign|adobe\s+sign)\s+(?:document|agreement)\s+(?:ready|pending|expired)|sign\s+(?:pending|urgent)\s+(?:docusign|adobe\s+sign|payroll)\s+(?:document|agreement)|secure\s+message\s+(?:from|waiting)\s+(?:hr|payroll|finance|ceo|cfo)|shared\s+(?:an\s+encrypted|a\s+protected)\s+(?:file|document|pdf)|voicemail\s+(?:message|notification)\s+attached|w-?2\s+(?:forms?|copies|request)|tax\s+documents?\s+urgently)\b/gi,
   },
   {
     id: 'sms-delivery-toll',
@@ -295,7 +391,7 @@ const PATTERN_RULES: PatternRule[] = [
     severity: 'high',
     weight: 25,
     channels: ['sms', 'whatsapp'],
-    regex: /\b(?:package\s+(?:could\s+not\s+be\s+delivered|on\s+hold|returned\s+to\s+warehouse)|undeliverable\s+package|delivery\s+(?:suspended|halted|failed|attempted|reschedule)|shipment\s+(?:on\s+hold|detained|suspended|delayed|intercepted)|courier\s+(?:failed|hold|attempt|fee)|postal\s+(?:service|warehouse|notice|fee)|awaiting\s+(?:delivery\s+instructions|customs\s+clearance|address\s+confirmation|pickup)|confirm\s+(?:your\s+)?delivery\s+(?:address|slot|time|preferences?)|re-?schedule\s+(?:your\s+)?delivery|track(?:ing)?\s+(?:suspended|paused|number\s+invalid)|incomplete\s+address|missing\s+(?:house|apartment|street)\s+number|shipping\s+label\s+issue|unclaimed\s+parcel|unpaid\s+toll|road\s+toll|outstanding\s+toll\s+(?:balance|amount|fee)|toll\s+(?:balance|violation|evasion|penalty|invoice)|highway\s+toll|e-?zpass|sunpass|fastrak|customs\s+clearance\s+fee|redelivery\s+fee|unpaid\s+parking\s+(?:ticket|fine|penalty)|speeding\s+fine|pcn\s+(?:notice|fine)|dmv\s+(?:notice|suspension|fine)|utility\s+(?:disconnection|shutoff|shut-off)|electricity\s+(?:will\s+be\s+cut|disconnection|bill\s+overdue)|power\s+(?:will\s+be\s+disconnected|shut\s+off))\b/gi,
+    regex: /\b(?:(?:package|consignment)\s+(?:could\s+not\s+be\s+delivered|cannot\s+be\s+delivered|on\s+hold|returned(?:\s+to\s+warehouse)?)|parcel\s+awaiting\s+payment|failed\s+delivery\s+attempt|undeliverable\s+package|delivery\s+(?:suspended|halted|failed|attempted|reschedule)|shipment\s+(?:on\s+hold|detained|suspended|delayed|intercepted)|courier\s+(?:failed|hold|attempt|fee)|postal\s+(?:service|warehouse|notice|fee)|awaiting\s+(?:delivery\s+instructions|customs\s+clearance|address\s+confirmation|pickup)|confirm\s+(?:your\s+)?delivery\s+(?:address|slot|time|preferences?)|re-?confirm\s+(?:your\s+)?address|update\s+shipping\s+details|re-?schedule\s+(?:your\s+)?delivery|track(?:ing)?\s+(?:suspended|paused|number\s+invalid)|incomplete\s+address|missing\s+(?:house|apartment|street)\s+number|shipping\s+label\s+issue|unclaimed\s+parcel|(?:royal\s+mail|evri|dpd|canada\s+post|india\s+post|auspost)\s+(?:redelivery|parcel|consignment|customs|delivery(?:\s+failed)?|fee)|(?:ups|fedex|usps|dhl)\s+(?:mychoice|informed\s+delivery|parcel\s+hold|redelivery|delivery\s+(?:issue|attempt)|package\s+hold|customs|shipment\s+hold)|unpaid\s+(?:bridge\s+)?toll(?:\s+(?:invoice|notice|charge|alert))?|toll\s+road\s+alert|road\s+toll|outstanding\s+toll\s+(?:balance|amount|fee)|toll\s+(?:balance|violation|evasion|penalty|invoice)|highway\s+toll|express\s+lanes?\s+toll|e-?zpass|sunpass|fastrak|txtag|i-?pass|good\s+to\s+go|peach\s+pass|riverlink|fastag\s+(?:blacklisted|suspended|kyc|low\s+balance|re-?kyc)|customs\s+(?:clearance\s+fee|duty\s+pending)|redelivery\s+fee|unpaid\s+parking\s+(?:ticket|fine|penalty)|congestion\s+charge\s+(?:unpaid|fine|penalty)|ulez\s+(?:fine|penalty|notice)|clean\s+air\s+zone\s+fine|speeding\s+fine|pcn\s+(?:notice|fine)|dmv\s+(?:notice|suspension|fine)|utility\s+(?:disconnection|shutoff|shut-off)|unpaid\s+(?:water|gas|electric(?:ity)?)\s+bill|electricity\s+(?:will\s+be\s+cut|disconnection|bill\s+overdue)|power\s+(?:will\s+be\s+disconnected|shut\s+off))\b/gi,
   },
 ];
 
@@ -494,7 +590,7 @@ export function inspectSingleUrl(rawUrl: string, startIndex = 0, endIndex = rawU
     .some((official) => registeredDomain === official || hostname.endsWith(`.${official}`));
 
   const sensitivePathRegex =
-    /\/(login|signin|sign-in|log-in|verify|verification|auth|oauth|sso|kyc|wallet|connect-wallet|seed|otp|2fa|mfa|billing|invoice|payment|pay|password|reset|recover|update|claim|refund|rebate|unlock|suspended|restricted|security|confirm|webscr|dispute|appeal|tax|customs|redelivery|parcel)/i;
+    /\/(login|signin|sign-in|signin-check|log-in|verify|verification|account-verify|security-check|auth|oauth|sso|kyc|ekyc|e-kyc|wallet|connect-wallet|dapp|rectify|seed|otp|2fa|mfa|billing|invoice|payment|pay|payroll|direct-deposit|remittance|wire|giftcard|gift-card|safe-account|password|reset|recover|update|claim|airdrop|bonus|lottery|giveaway|inheritance|refund|rebate|withdraw|withdrawal|unlock|suspended|restricted|security|confirm|webscr|dispute|appeal|tax|customs|redelivery|parcel|pickup|toll|fastrak|fastag|challan|esim|docusign|warrant|subpoena|dvla|mygov|centrelink|breach|ransom|macros)/i;
   const hasSensitivePath = sensitivePathRegex.test(path);
 
   if (protocol === 'http') {
@@ -566,7 +662,7 @@ export function extractUrlsFromText(text: string): UrlFinding[] {
 
   // Match explicit http(s):// URLs, www. domains, or bare domain/path links while excluding email addresses
   const urlRegex =
-    /(?<![\w@.-])(?:https?:\/\/[^\s<>"'`]+|www\.[^\s<>"'`]+|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|co|me|ly|to|gd|gy|xyz|top|click|tk|ml|ga|cf|gq|buzz|loan|work|icu|vip|cfd|sbs|cyou|rest|quest|bond|monster|cam|fun|lol|xin|wang|uno|bar|zip|mov|pw|cc|bid|trade|win|stream|download|racing|party|date|faith|gdn|kim|mom|support|link|club|surf|boats|autos|hair|makeup|skin|beauty|fit|info|biz|site|online|app|gov|uk|in|de|ca|au)(?:\/[^\s<>"'`]*)?)/gi;
+    /(?<![\w@.-])(?:https?:\/\/[^\s<>"'`]+|www\.[^\s<>"'`]+|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|co|me|ly|to|gd|gy|xyz|top|click|tk|ml|ga|cf|gq|buzz|loan|work|icu|vip|cfd|sbs|cyou|rest|quest|bond|monster|cam|fun|lol|xin|wang|uno|bar|zip|mov|pw|cc|bid|trade|win|stream|download|racing|party|date|faith|gdn|kim|mom|support|link|club|surf|boats|autos|hair|makeup|skin|beauty|fit|shop|store|online|site|live|digital|cloud|today|lat|casa|ooo|ws|ru|su|space|world|life|mobi|zone|agency|info|biz|app|gov|uk|in|de|ca|au)(?:\/[^\s<>"'`]*)?)/gi;
 
   let match: RegExpExecArray | null;
   while ((match = urlRegex.exec(text)) !== null) {
@@ -638,7 +734,7 @@ function analyzeSenderAnomaly(channel: MessageChannel, sender: string, subject: 
 
   if (channel === 'email' && cleanSubject) {
     const urgentSubject = cleanSubject.match(
-      /\b(urgent|final notice|last warning|important notice|account alert|suspended|locked|action required|immediate action|overdue(?:\s+invoice)?|unpaid(?:\s+invoice)?|payment failed|card declined|unauthorized|security alert|verify immediately|account restricted|kyc pending|auto[- ]?renewal|refund pending|delivery failed|shipment held|package on hold|confidential request|quick favor|wire request|tax refund|password expired|new voicemail|document shared|violation notice|disconnection notice|termination notice|prize notification|you won|unclaimed)\b/i
+      /\b(urgent|final notice|final reminder|final demand|last warning|important notice|account alert|account deactivation|suspended|locked|action required|immediate action|overdue(?:\s+invoice)?|unpaid(?:\s+invoice|\s+toll)?|toll\s+balance|payment failed|card declined|unauthorized|security alert|fraud\s+alert|data\s+breach|compromised|safe\s+account|verify immediately|account restricted|kyc\s+(?:pending|update)|fastag|esim|sim\s+blocked|e-?challan|challan|auto[- ]?renewal|refund pending|cost\s+of\s+living|energy\s+rebate|delivery failed|shipment held|package on hold|customs\s+(?:fee|hold|seizure)|confidential request|quick favor|wire request|vendor\s+payment|remittance\s+(?:update|advice)|payroll\s+update|direct\s+deposit|w-?2\s+request|gift\s+card\s+request|enable\s+macros|inheritance|ransom|tax refund|password expired|new voicemail|document shared|docusign|airdrop|beneficiary\s+added|mfa\s+request|approve\s+sign[- ]?in|arrest\s+warrant|court\s+summons|dvla|mygov|centrelink|violation notice|disconnection notice|termination notice|prize notification|you won|unclaimed)\b/i
     );
     if (urgentSubject) {
       signals.push({

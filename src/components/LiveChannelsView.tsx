@@ -1,9 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import type { User } from 'firebase/auth';
 import type { ChannelWebhookStatus, LiveFeedItem } from '../types/scam.ts';
 import { formatPhoneNumberDisplay } from '../utils/webhookParsers.ts';
 import {
-  Mail,
   MessageCircle,
   MessageSquare,
   Phone,
@@ -20,20 +18,11 @@ import {
 } from 'lucide-react';
 
 interface LiveChannelsViewProps {
-  gmailUser: User | null;
-  gmailNeedsAuth: boolean;
-  gmailLoggingIn: boolean;
-  gmailSyncing: boolean;
-  gmailAutoSync: boolean;
-  gmailError: string | null;
-  onGmailSignIn: () => void;
-  onGmailSignOut: () => void;
-  onGmailSyncNow: () => void;
-  onToggleGmailAutoSync: () => void;
   sseConnected: boolean;
   webhookStatus: ChannelWebhookStatus | null;
   onConnectPhone: (channel: 'whatsapp' | 'sms', phoneNumber: string) => Promise<boolean>;
   onDisconnectPhone: (channel: 'whatsapp' | 'sms') => Promise<void>;
+  onForwardSms: (from: string, body: string) => Promise<boolean>;
   phoneActionBusy: 'whatsapp' | 'sms' | null;
   phoneErrors: { whatsapp: string | null; sms: string | null };
   liveFeed: LiveFeedItem[];
@@ -44,20 +33,11 @@ interface LiveChannelsViewProps {
 }
 
 export function LiveChannelsView({
-  gmailUser,
-  gmailNeedsAuth,
-  gmailLoggingIn,
-  gmailSyncing,
-  gmailAutoSync,
-  gmailError,
-  onGmailSignIn,
-  onGmailSignOut,
-  onGmailSyncNow,
-  onToggleGmailAutoSync,
   sseConnected,
   webhookStatus,
   onConnectPhone,
   onDisconnectPhone,
+  onForwardSms,
   phoneActionBusy,
   phoneErrors,
   liveFeed,
@@ -69,6 +49,9 @@ export function LiveChannelsView({
   const [copiedTarget, setCopiedTarget] = useState<'pairing' | 'sms' | null>(null);
   const [whatsappInput, setWhatsappInput] = useState('');
   const [smsInput, setSmsInput] = useState('');
+  const [forwardSenderInput, setForwardSenderInput] = useState('');
+  const [forwardBodyInput, setForwardBodyInput] = useState('');
+  const [forwardBusy, setForwardBusy] = useState(false);
 
   const baseUrl =
     (typeof window !== 'undefined' && window.location.origin
@@ -81,15 +64,18 @@ export function LiveChannelsView({
   const whatsappStatusError = phoneErrors.whatsapp || webhookStatus?.whatsappError || null;
 
   const smsPhone = webhookStatus?.smsPhone ?? null;
+  const smsStreamState = webhookStatus?.smsStreamState ?? (smsPhone ? 'connected' : 'disconnected');
+  const smsQrDataUrl = webhookStatus?.smsQrDataUrl ?? null;
+  const smsError = phoneErrors.sms || webhookStatus?.smsError || null;
   const smsRelayKey = webhookStatus?.smsRelayKey ?? null;
-  const smsVerified = webhookStatus?.smsVerified ?? false;
 
   const smsRelayParams = new URLSearchParams();
   if (smsPhone) smsRelayParams.set('number', smsPhone);
   if (smsRelayKey) smsRelayParams.set('key', smsRelayKey);
-  const smsUrl = `${baseUrl}${webhookStatus?.smsWebhookPath ?? '/api/webhooks/sms'}${
+  const fallbackSmsUrl = `${baseUrl}${webhookStatus?.smsWebhookPath ?? '/api/webhooks/sms'}${
     smsRelayParams.toString() ? `?${smsRelayParams.toString()}` : ''
   }`;
+  const smsUrl = webhookStatus?.smsRelayUrl || fallbackSmsUrl;
 
   const copyText = async (target: 'pairing' | 'sms', value: string) => {
     try {
@@ -114,6 +100,31 @@ export function LiveChannelsView({
     }
   };
 
+  const handleForwardSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setForwardBusy(true);
+    try {
+      const ok = await onForwardSms(forwardSenderInput, forwardBodyInput);
+      if (ok) {
+        setForwardSenderInput('');
+        setForwardBodyInput('');
+      }
+    } finally {
+      setForwardBusy(false);
+    }
+  };
+
+  const handlePasteSms = async () => {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (clip) {
+        setForwardBodyInput(clip);
+      }
+    } catch {
+      // Ignore clipboard read restrictions
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Summary */}
@@ -124,7 +135,7 @@ export function LiveChannelsView({
               Real-Time Channel Connectivity
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Connect your Gmail inbox, WhatsApp phone number, and SMS phone number to automatically scan incoming messages in real time.
+              Connect your WhatsApp phone number and SMS phone number to automatically scan incoming messages in real time.
             </p>
           </div>
           <div className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -139,141 +150,9 @@ export function LiveChannelsView({
         </div>
       </div>
 
-      {/* 3 Channel Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* 1. Gmail Card */}
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4">
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4 text-blue-500" aria-hidden="true" />
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Gmail Inbox
-                </h2>
-              </div>
-              <span
-                className={`text-xs font-medium ${
-                  gmailUser && !gmailNeedsAuth
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                {gmailUser && !gmailNeedsAuth ? 'Connected' : 'Not Connected'}
-              </span>
-            </div>
-
-            <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              Reads recent inbox messages with your permission using read-only Google Workspace access and scans headers, links, and body text.
-            </p>
-
-            {gmailUser && !gmailNeedsAuth && (
-              <div className="mt-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2 text-xs">
-                <p className="font-medium text-slate-900 dark:text-slate-100 truncate">
-                  {gmailUser.email || gmailUser.displayName}
-                </p>
-                <p className="text-slate-500 dark:text-slate-400 mt-0.5">
-                  {gmailAutoSync ? 'Auto-sync active (every 15s)' : 'Manual sync enabled'}
-                </p>
-              </div>
-            )}
-
-            {gmailError && (() => {
-              const match = gmailError.match(
-                /https:\/\/console\.(?:developers|cloud)\.google\.com\/[^\s)]+/
-              );
-              const consoleUrl = match ? match[0] : null;
-              return (
-                <div role="alert" className="mt-3 space-y-1.5 text-xs text-red-600 dark:text-red-400">
-                  <p className="break-words">{gmailError}</p>
-                  {consoleUrl && (
-                    <a
-                      href={consoleUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-blue-600 dark:text-blue-400 underline hover:opacity-80"
-                    >
-                      <span>Enable Gmail API in Google Cloud Console</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </a>
-                  )}
-                </div>
-              );
-            })()}
-          </div>
-
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
-            {!gmailUser || gmailNeedsAuth ? (
-              <button
-                type="button"
-                onClick={onGmailSignIn}
-                disabled={gmailLoggingIn}
-                className="inline-flex items-center gap-2.5 h-10 px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white text-slate-900 text-xs font-medium hover:bg-slate-100 disabled:opacity-60 transition-colors cursor-pointer"
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 48 48"
-                  className="w-4 h-4 shrink-0"
-                  aria-hidden="true"
-                >
-                  <path
-                    fill="#EA4335"
-                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                  />
-                  <path
-                    fill="#4285F4"
-                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                  />
-                </svg>
-                <span>{gmailLoggingIn ? 'Signing in...' : 'Sign in with Google'}</span>
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={onGmailSyncNow}
-                  disabled={gmailSyncing}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${gmailSyncing ? 'animate-spin' : ''}`}
-                    aria-hidden="true"
-                  />
-                  <span>{gmailSyncing ? 'Syncing...' : 'Sync Inbox'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onToggleGmailAutoSync}
-                  className={`px-3 py-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                    gmailAutoSync
-                      ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {gmailAutoSync ? 'Auto-Sync On' : 'Auto-Sync Off'}
-                </button>
-                <button
-                  type="button"
-                  onClick={onGmailSignOut}
-                  aria-label="Disconnect Gmail"
-                  className="ml-auto inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs text-slate-500 hover:text-red-500 transition-colors cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Disconnect</span>
-                </button>
-              </>
-            )}
-          </div>
-        </section>
-
-        {/* 2. WhatsApp Phone Number Card */}
+      {/* 2 Channel Cards */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* 1. WhatsApp Phone Number Card */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4">
           <form
             id="whatsapp-connect-form"
@@ -463,37 +342,31 @@ export function LiveChannelsView({
           </form>
         </section>
 
-        {/* 3. SMS Phone Number Card */}
+        {/* 2. SMS Phone Number Card */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4">
-          <form
-            id="sms-connect-form"
-            onSubmit={(e) => void handlePhoneSubmit(e, 'sms', smsInput)}
-            className="flex-1 flex flex-col justify-between gap-4"
-          >
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <MessageSquare className="w-4 h-4 text-blue-500" aria-hidden="true" />
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    SMS
-                  </h2>
+          {!smsPhone ? (
+            <form
+              id="sms-connect-form"
+              onSubmit={(e) => void handlePhoneSubmit(e, 'sms', smsInput)}
+              className="flex-1 flex flex-col justify-between gap-4"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <MessageSquare className="w-4 h-4 text-blue-500" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      SMS
+                    </h2>
+                  </div>
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Not Connected
+                  </span>
                 </div>
-                <span
-                  className={`text-xs font-medium ${
-                    smsPhone
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {smsPhone ? (smsVerified ? 'Connected' : 'Listening') : 'Not Connected'}
-                </span>
-              </div>
 
-              <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Link your mobile phone number to forward and inspect incoming SMS messages for smishing lures and spoofed links.
-              </p>
+                <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  Link your mobile phone number to forward or paste incoming SMS messages and inspect them for smishing lures and spoofed links.
+                </p>
 
-              {!smsPhone ? (
                 <div className="mt-3 space-y-2">
                   <label
                     htmlFor="sms-phone-input"
@@ -511,30 +384,73 @@ export function LiveChannelsView({
                     className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Include country code (e.g. +91 or +1) to generate your phone relay endpoint.
+                    Include country code (e.g. +91 or +1) to connect your number for live SMS scanning.
                   </p>
-                  {phoneErrors.sms && (
-                    <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-                      {phoneErrors.sms}
+                  {smsError && (
+                    <p role="alert" className="text-xs text-red-600 dark:text-red-400 break-words">
+                      {smsError}
                     </p>
                   )}
                 </div>
-              ) : (
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={phoneActionBusy === 'sms'}
+                  className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{phoneActionBusy === 'sms' ? 'Connecting...' : 'Connect SMS'}</span>
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="flex-1 flex flex-col justify-between gap-4">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <MessageSquare className="w-4 h-4 text-blue-500" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      SMS
+                    </h2>
+                  </div>
+                  <span
+                    className={`text-xs font-medium ${
+                      smsStreamState === 'connected'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    {smsStreamState === 'connected'
+                      ? 'Live'
+                      : smsStreamState === 'error'
+                        ? 'Reconnecting...'
+                        : 'Connecting...'}
+                  </span>
+                </div>
+
+                <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                  Real-time SMS stream is open. Point your phone&apos;s SMS forwarder or iPhone Shortcut to this live relay URL to inspect incoming texts automatically.
+                </p>
+
                 <div className="mt-3 space-y-2.5">
                   <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2 text-xs">
                     <p className="font-mono font-medium text-slate-900 dark:text-slate-100 truncate">
                       {formatPhoneNumberDisplay(smsPhone)}
                     </p>
                     <p className="text-slate-500 dark:text-slate-400 mt-0.5">
-                      {smsVerified
-                        ? 'Live SMS relay verified & active'
-                        : 'SMS relay ready — forward phone texts below'}
+                      {smsStreamState === 'connected'
+                        ? 'Live stream active — listening for incoming SMS'
+                        : smsStreamState === 'error'
+                          ? 'Stream interrupted — reconnecting automatically'
+                          : 'Opening live SMS stream...'}
                     </p>
                   </div>
 
                   <div>
                     <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
-                      Phone SMS Relay URL
+                      Live Phone Relay URL
                     </span>
                     <div className="flex items-center gap-1.5">
                       <code className="flex-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-[11px] text-slate-800 dark:text-slate-200 truncate">
@@ -543,7 +459,7 @@ export function LiveChannelsView({
                       <button
                         type="button"
                         onClick={() => void copyText('sms', smsUrl)}
-                        aria-label="Copy SMS relay URL"
+                        aria-label="Copy live SMS relay URL"
                         className="p-2 rounded-md border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                       >
                         {copiedTarget === 'sms' ? (
@@ -554,48 +470,97 @@ export function LiveChannelsView({
                       </button>
                     </div>
                     <p className="mt-1.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                      POST JSON <code className="font-mono">{'{ from, body }'}</code> from Android SMS Forwarder, iPhone Shortcuts, or Twilio.
+                      POST from iPhone Shortcuts (<span className="font-medium">When I get a message</span>) or Android SMS Forwarder. Send sender in <code className="font-mono">Title</code> or JSON <code className="font-mono">{'{ from, body }'}</code>.
                     </p>
                   </div>
-                </div>
-              )}
-            </div>
 
-            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
-              {!smsPhone ? (
+                  {smsQrDataUrl && (
+                    <details className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <summary className="cursor-pointer hover:text-slate-700 dark:hover:text-slate-200 select-none">
+                        Show QR code for phone setup
+                      </summary>
+                      <div className="mt-2 inline-block rounded-md bg-white p-2">
+                        <img
+                          src={smsQrDataUrl}
+                          alt="Live SMS relay QR code"
+                          className="w-32 h-32"
+                        />
+                      </div>
+                    </details>
+                  )}
+
+                  <details className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <summary className="cursor-pointer hover:text-slate-700 dark:hover:text-slate-200 select-none">
+                      Forward / paste an SMS manually
+                    </summary>
+                    <form onSubmit={(e) => void handleForwardSubmit(e)} className="mt-2 space-y-2">
+                      <div className="flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={() => void handlePasteSms()}
+                          className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          Paste from clipboard
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={forwardSenderInput}
+                        onChange={(e) => setForwardSenderInput(e.target.value)}
+                        placeholder="Sender (e.g. +1 555-842-0194 or USPS)"
+                        aria-label="SMS sender"
+                        className="w-full h-8 px-2.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                      <textarea
+                        rows={2}
+                        value={forwardBodyInput}
+                        onChange={(e) => setForwardBodyInput(e.target.value)}
+                        placeholder="Paste incoming text message to scan..."
+                        aria-label="SMS message body"
+                        className="w-full p-2.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 resize-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={forwardBusy || !forwardBodyInput.trim()}
+                        className="w-full inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-md bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        <Send className="w-3 h-3" aria-hidden="true" />
+                        <span>{forwardBusy ? 'Scanning...' : 'Scan & Stream SMS'}</span>
+                      </button>
+                    </form>
+                  </details>
+
+                  {smsError && (
+                    <p role="alert" className="text-xs text-red-600 dark:text-red-400 break-words">
+                      {smsError}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2">
                 <button
-                  type="submit"
-                  disabled={phoneActionBusy === 'sms'}
-                  className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-60 transition-colors cursor-pointer"
+                  type="button"
+                  onClick={() => void onSendTestWebhook('sms')}
+                  disabled={webhookTestBusy !== null}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
                 >
-                  <Phone className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{phoneActionBusy === 'sms' ? 'Connecting...' : 'Connect SMS'}</span>
+                  <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{webhookTestBusy === 'sms' ? 'Sending...' : 'Test SMS'}</span>
                 </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => void onSendTestWebhook('sms')}
-                    disabled={webhookTestBusy !== null}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{webhookTestBusy === 'sms' ? 'Sending...' : 'Test SMS'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void onDisconnectPhone('sms')}
-                    disabled={phoneActionBusy === 'sms'}
-                    aria-label="Disconnect SMS"
-                    className="ml-auto inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs text-slate-500 hover:text-red-500 transition-colors cursor-pointer"
-                  >
-                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Disconnect</span>
-                  </button>
-                </>
-              )}
+                <button
+                  type="button"
+                  onClick={() => void onDisconnectPhone('sms')}
+                  disabled={phoneActionBusy === 'sms'}
+                  aria-label="Disconnect SMS"
+                  className="ml-auto inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs text-slate-500 hover:text-red-500 transition-colors cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Disconnect</span>
+                </button>
+              </div>
             </div>
-          </form>
+          )}
         </section>
       </div>
 
@@ -616,7 +581,7 @@ export function LiveChannelsView({
               Live Incoming Stream
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Real-time events ingested from Gmail sync and connected WhatsApp &amp; SMS phone numbers
+              Real-time events ingested from connected WhatsApp &amp; SMS phone numbers
             </p>
           </div>
           <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
@@ -630,7 +595,7 @@ export function LiveChannelsView({
               Waiting for incoming messages
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Sign in with Google to scan Gmail, or connect your WhatsApp / SMS phone number above to monitor incoming alerts.
+              Connect your WhatsApp or SMS phone number above to monitor incoming alerts.
             </p>
           </div>
         ) : (
